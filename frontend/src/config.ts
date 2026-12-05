@@ -273,7 +273,9 @@ export const modules = [
   },
 ];
 export const title = (view: string) =>
-  modules.flatMap((g) => g.items).find(([id]) => id === view)?.[1] || view;
+  view === "search"
+    ? "Search results"
+    : modules.flatMap((g) => g.items).find(([id]) => id === view)?.[1] || view;
 schemas.recurring = [
   f("name", "text", { required: true }),
   f("date", "date", { required: true }),
@@ -819,13 +821,219 @@ schemas["action:bankLines/match"] = actionSchemas["bankLines/match"];
 
 schemas.budgets.push(f("costCenterId", "select", { lookup: "costCenters" }));
 
-modules.find(g=>g.group==='Banking')!.items.unshift(['bank-recon','Bank reconciliation workspace']);
-for(const kind of ['settlements','foreign-settlement','bank','journal','advances','pos','posSales','paymentPlans']){
- schemas[kind]?.push(f('paymentMethod','select',{options:['TRANSFER','CHEQUE','CARD','CASH_DEPOSIT','DIRECT_DEBIT']}),f('bankRef','text',{title:'Bank Reference',hint:'Required for incoming payments and bank journals. Outgoing AP transfers are generated on save.'}),f('payerPayeeReference','text',{title:'Payer / payee reference'}),f('chequeNumber','text'),f('draweeBankCode','text'),f('duplicateOverrideReason','textarea',{hint:'Supervisor only; explain a duplicate reference in at least 10 characters.'}));
+modules
+  .find((g) => g.group === "Banking")!
+  .items.unshift(["bank-recon", "Bank reconciliation workspace"]);
+for (const kind of [
+  "settlements",
+  "foreign-settlement",
+  "bank",
+  "journal",
+  "advances",
+  "pos",
+  "posSales",
+  "paymentPlans",
+]) {
+  schemas[kind]?.push(
+    f("paymentMethod", "select", {
+      options: ["TRANSFER", "CHEQUE", "CARD", "CASH_DEPOSIT", "DIRECT_DEBIT"],
+    }),
+    f("bankRef", "text", {
+      title: "Bank Reference",
+      hint: "Required for incoming payments and bank journals. Outgoing AP transfers are generated on save.",
+    }),
+    f("payerPayeeReference", "text", { title: "Payer / payee reference" }),
+    f("chequeNumber", "text"),
+    f("draweeBankCode", "text"),
+    f("duplicateOverrideReason", "textarea", {
+      hint: "Supervisor only; explain a duplicate reference in at least 10 characters.",
+    }),
+  );
 }
-for(const kind of ['customers','suppliers'])schemas[kind].push(f('mandateNumber','text'),f('bankPayerNames','text',{hint:'Separate payer aliases with semicolons.'}));
+for (const kind of ["customers", "suppliers"])
+  schemas[kind].push(
+    f("mandateNumber", "text"),
+    f("bankPayerNames", "text", {
+      hint: "Separate payer aliases with semicolons.",
+    }),
+  );
 
-schemas.bank.push(f('toAmountMinor','money',{title:'Destination currency amount',hint:'Required for transfers between different bank currencies.'}),f('fxAccountId','select',{lookup:'accounts'}));
-for(const [key,fields] of Object.entries(actionSchemas))if(!fields.some(f=>f.key==='bankRef')){fields.push(f('bankRef','text',{title:'Bank Reference'}),f('paymentMethod','select',{options:['TRANSFER','CHEQUE','CARD','CASH_DEPOSIT','DIRECT_DEBIT']}));schemas['action:'+key]=fields;}
+schemas.bank.push(
+  f("toAmountMinor", "money", {
+    title: "Destination currency amount",
+    hint: "Required for transfers between different bank currencies.",
+  }),
+  f("fxAccountId", "select", { lookup: "accounts" }),
+);
+for (const [key, fields] of Object.entries(actionSchemas))
+  if (!fields.some((f) => f.key === "bankRef")) {
+    fields.push(
+      f("bankRef", "text", { title: "Bank Reference" }),
+      f("paymentMethod", "select", {
+        options: ["TRANSFER", "CHEQUE", "CARD", "CASH_DEPOSIT", "DIRECT_DEBIT"],
+      }),
+    );
+    schemas["action:" + key] = fields;
+  }
 
-schemas.suppliers.push(f('bankAccountNumber','text',{title:'Supplier bank account number'}));
+schemas.suppliers.push(
+  f("bankAccountNumber", "text", { title: "Supplier bank account number" }),
+);
+
+// Release 1.6: controlled masters and distinct AR/AP entry points.
+schemas.units = [
+  ...codeName,
+  f("dimension", "select", {
+    required: true,
+    options: ["QUANTITY", "WEIGHT", "VOLUME", "LENGTH", "PACKAGING"],
+  }),
+  f("isActive", "checkbox"),
+];
+schemas.subaccounts = [...codeName, f("isActive", "checkbox")];
+schemas.items.push(
+  f("subaccountId", "select", {
+    lookup: "subaccounts",
+    title: "Default GL subaccount",
+  }),
+);
+const unitField = schemas.items.find((x) => x.key === "unitOfMeasure")!;
+Object.assign(unitField, {
+  type: "select",
+  required: true,
+  options: ["UNIT", "KG", "G", "L", "ML", "M", "BOX", "PACK"],
+});
+schemas.memos = [
+  f("kind", "select", {
+    required: true,
+    options: [
+      "AR_CREDIT_MEMO",
+      "AR_DEBIT_MEMO",
+      "AP_DEBIT_MEMO",
+      "AP_CREDIT_MEMO",
+    ],
+  }),
+  f("partyId", "select", { required: true }),
+  f("documentId", "select", {
+    lookup: "documents",
+    title: "Original invoice / bill",
+  }),
+  f("date", "date", { required: true }),
+  f("dueDate", "date", { required: true }),
+  f("warehouseId", "select", { lookup: "warehouses", required: true }),
+  f("currencyCode", "select", {
+    options: ["LKR", "USD", "EUR", "GBP", "AUD", "INR"],
+  }),
+  f("reason", "textarea", { required: true }),
+  f("physicalReturn", "checkbox"),
+];
+schemas.settlements.push(
+  f("amountMinor", "money", {
+    title: "Receipt / payment total",
+    hint: "Leave blank to use the allocation total. Excess is saved as an unapplied prepayment for later allocation.",
+  }),
+);
+for (const fields of Object.values(schemas))
+  for (const field of fields)
+    if (["currencyCode", "baseCurrency"].includes(field.key)) {
+      field.type = "select";
+      field.options = [
+        "LKR",
+        "USD",
+        "EUR",
+        "GBP",
+        "AUD",
+        "INR",
+        "NZD",
+        "CAD",
+        "SGD",
+        "AED",
+      ];
+    }
+modules
+  .find((g) => g.group === "Inventory")!
+  .items.push(["units", "Units of measure"]);
+modules
+  .find((g) => g.group === "Finance")!
+  .items.push(["subaccounts", "GL subaccounts"]);
+modules.find((g) => g.group === "Overview")!.items = modules
+  .find((g) => g.group === "Overview")!
+  .items.filter((x) => x[0] !== "search");
+modules.push(
+  {
+    group: "Receivables",
+    items: [
+      ["ar-documents", "Invoices (AR)"],
+      ["ar-payments", "Receipts (AR)"],
+      ["ar-cash-sale", "Cash sales (AR)"],
+      ["ar-credit-memos", "Credit memos (AR)"],
+      ["ar-debit-memos", "Debit memos (AR)"],
+      ["ar-credits", "Credit applications (AR)"],
+      ["ar-advances", "Prepayments (AR)"],
+      ["ar-reports", "Receivables reports"],
+    ],
+  },
+  {
+    group: "Payables",
+    items: [
+      ["ap-documents", "Bills (AP)"],
+      ["ap-payments", "Payments (AP)"],
+      ["ap-credit-memos", "Credit memos (AP)"],
+      ["ap-debit-memos", "Debit memos (AP)"],
+      ["ap-credits", "Debit applications (AP)"],
+      ["ap-advances", "Prepayments (AP)"],
+      ["ap-reports", "Payables reports"],
+    ],
+  },
+);
+
+schemas.accounts.push(
+  f("financialCategory", "select", {
+    options: [
+      "REVENUE",
+      "COST_OF_SALES",
+      "OPERATING_EXPENSE",
+      "OTHER_INCOME",
+      "OTHER_EXPENSE",
+    ],
+  }),
+);
+schemas.approvalPolicies
+  .find((x) => x.key === "entityType")!
+  .options!.push("MEMO");
+for (const g of modules)
+  if (!["Receivables", "Payables"].includes(g.group))
+    g.items = g.items.filter(
+      ([id]) =>
+        !["documents", "settlements", "credits", "advances"].includes(id),
+    );
+
+for (const side of ["ar", "ap"])
+  modules
+    .find((g) => g.group === (side === "ar" ? "Receivables" : "Payables"))!
+    .items.push([
+      side + "-foreign-payments",
+      side === "ar" ? "Foreign receipts (AR)" : "Foreign payments (AP)",
+    ]);
+modules.push({
+  group: "Workspace reports",
+  items: [
+    ["inventory-reports", "Inventory reports"],
+    ["finance-reports", "Financial statements"],
+    ["banking-reports", "Banking reports"],
+    ["tax-reports", "Tax reports"],
+    ["sales-reports", "Sales reports"],
+    ["purchasing-reports", "Purchasing reports"],
+    ["pos-reports", "Point of sale reports"],
+  ],
+});
+for (const g of modules)
+  if (!["Receivables", "Payables"].includes(g.group))
+    g.items = g.items.filter(([id]) => id !== "foreign-settlement");
+
+schemas.memos.push(
+  f("gainLossAccountId", "select", {
+    lookup: "accounts",
+    title: "FX gain / loss account",
+    hint: "Required when a credit adjusts a revalued foreign-currency document.",
+  }),
+);

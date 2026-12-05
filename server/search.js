@@ -7,7 +7,11 @@ const textFields = [
   "code",
   "name",
   "number",
-  "externalRef", "bankRef", "bank_ref", "payerPayeeReference", "paymentMethod",
+  "externalRef",
+  "bankRef",
+  "bank_ref",
+  "payerPayeeReference",
+  "paymentMethod",
   "reference",
   "description",
   "memo",
@@ -63,8 +67,10 @@ export async function universalSearch(
   const collections = await Promise.all(
     kinds.map(async (kind) => [
       kind,
-      (await s.all(kind)).filter((row) =>
-        permitted(user, s.companyId, resourceModule(kind, row), "READ"),
+      (await s.all(kind)).filter(
+        (row) =>
+          !row.deleted &&
+          permitted(user, s.companyId, resourceModule(kind, row), "READ"),
       ),
     ]),
   );

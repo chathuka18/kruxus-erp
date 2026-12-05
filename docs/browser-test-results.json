@@ -2,6 +2,7 @@
   "database": "Explicit in-memory test double; not a MongoDB integration test",
   "actions": [
     "Login and workspace load",
+    "HTTP-only browser session without a JWT in local storage",
     "Orange business header, release marker and working help",
     "Workspace panels, screen filtering, favorites and keyboard close",
     "Column filter narrows customer records",
@@ -29,9 +30,18 @@
     "Compact icon toolbar, bottom record count and selected-row styling",
     "Bank preview, import, exact reference matching and two-panel workspace",
     "Bank submission, self-approval prevention and PDF export",
+    "AR debit memo draft and posting create an outstanding linked charge",
+    "Unapplied receipt is later allocated from receipt screen with remaining balance",
+    "Separate AP bill/payment screens default LKR and generate transfer references",
+    "AP debit adjustment posts from original bill lines",
+    "AR cash sale posts invoice and fully allocated receipt atomically",
+    "Structured P&L statement and PDF export",
+    "Column-local filter popover preserves visible grid",
+    "Defined weight UOM, GL subaccount and complete item creation forms",
+    "Workspace report catalogs show related inventory and AP reports only",
     "Mobile navigation",
     "Mobile workspace panel navigation"
   ],
   "errors": [],
-  "completedAt": "2026-12-02T11:48:40.072Z"
+  "completedAt": "2026-12-05T17:26:58.709Z"
 }

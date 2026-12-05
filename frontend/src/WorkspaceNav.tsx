@@ -16,14 +16,17 @@ export const workspaces: Workspace[] = [
     description: "Customers, invoices and collections",
     sections: {
       Transactions: [
-        "documents",
-        "settlements",
-        "credits",
-        "advances",
-        "foreign-settlement",
+        "ar-documents",
+        "ar-payments",
+        "ar-cash-sale",
+        "ar-credit-memos",
+        "ar-debit-memos",
+        "ar-credits",
+        "ar-advances",
+        "ar-foreign-payments",
       ],
       Profiles: ["customers", "activities"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["ar-reports"],
     },
   },
   {
@@ -33,15 +36,17 @@ export const workspaces: Workspace[] = [
     description: "Supplier bills, payments and balances",
     sections: {
       Transactions: [
-        "documents",
-        "settlements",
+        "ap-documents",
+        "ap-payments",
         "paymentPlans",
-        "credits",
-        "advances",
-        "foreign-settlement",
+        "ap-credit-memos",
+        "ap-debit-memos",
+        "ap-credits",
+        "ap-advances",
+        "ap-foreign-payments",
       ],
       Profiles: ["suppliers", "supplierPrices"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["ap-reports"],
     },
   },
   {
@@ -50,9 +55,9 @@ export const workspaces: Workspace[] = [
     icon: "tag",
     description: "Orders, deliveries and customer relationships",
     sections: {
-      Transactions: ["orders", "fulfillments", "documents", "settlements"],
+      Transactions: ["orders", "fulfillments", "ar-documents", "ar-payments"],
       Profiles: ["customers", "activities"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["sales-reports"],
     },
   },
   {
@@ -70,7 +75,7 @@ export const workspaces: Workspace[] = [
         "fulfillments",
       ],
       Profiles: ["suppliers", "supplierPrices"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["purchasing-reports"],
     },
   },
   {
@@ -85,9 +90,9 @@ export const workspaces: Workspace[] = [
         "stockCounts",
         "value-adjustment",
       ],
-      Profiles: ["items", "warehouses"],
+      Profiles: ["items", "warehouses", "units"],
       Inquiries: ["stocks", "stockMoves", "stockTags"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["inventory-reports"],
     },
   },
   {
@@ -99,6 +104,7 @@ export const workspaces: Workspace[] = [
       Transactions: ["journal", "recurring", "deferrals", "revaluations"],
       Profiles: [
         "accounts",
+        "subaccounts",
         "periods",
         "assets",
         "assetCategories",
@@ -106,7 +112,7 @@ export const workspaces: Workspace[] = [
         "exchangeRates",
       ],
       Inquiries: ["journals", "yearCloses"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["finance-reports"],
     },
   },
   {
@@ -125,7 +131,7 @@ export const workspaces: Workspace[] = [
       ],
       Profiles: ["bankAccounts"],
       Inquiries: ["bankLines"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["banking-reports"],
     },
   },
   {
@@ -136,7 +142,7 @@ export const workspaces: Workspace[] = [
     sections: {
       Profiles: ["taxRates"],
       Inquiries: ["taxWithholdings"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["tax-reports"],
     },
   },
   {
@@ -147,7 +153,7 @@ export const workspaces: Workspace[] = [
     sections: {
       Transactions: ["pos", "posSessions", "posSales", "posReturns"],
       Profiles: ["items", "customers"],
-      Reports: ["reports", "report-catalog"],
+      Reports: ["pos-reports"],
     },
   },
   {
@@ -256,6 +262,7 @@ export function WorkspaceNav({
   }, [scope]);
   useEffect(() => {
     setActiveWorkspace((previous) => {
+      if(["reports","report-catalog"].includes(view))return "reports";
       const current = workspaces.find((w) => w.id === previous);
       return current && Object.values(current.sections).flat().includes(view)
         ? previous
@@ -366,10 +373,6 @@ export function WorkspaceNav({
           <WorkspaceIcon type="grid" />
           All screens
         </button>
-        <a href="#search">
-          <WorkspaceIcon type="file" />
-          Universal search
-        </a>
       </nav>
       {open &&
         createPortal(

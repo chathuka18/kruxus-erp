@@ -33,6 +33,7 @@ export async function api(
   if (body && !pending.has(signature)) pending.set(signature, id());
   const result = await fetch("/api/v1" + path, {
     method,
+    credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
       Authorization:

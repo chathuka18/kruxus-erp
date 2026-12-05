@@ -4,7 +4,7 @@ try {
   const prior = await db
     .collection("schemaVersions")
     .findOne({ _id: "application" });
-  if (prior?.version > 4)
+  if (prior?.version > 5)
     throw Error(
       "Database schema is newer than this application; migration stopped.",
     );
@@ -13,7 +13,7 @@ try {
     .collection("schemaVersions")
     .updateOne(
       { _id: "application" },
-      { $set: { version: 4, migratedAt: new Date().toISOString() } },
+      { $set: { version: 5, migratedAt: new Date().toISOString() } },
       { upsert: true },
     );
   console.log(

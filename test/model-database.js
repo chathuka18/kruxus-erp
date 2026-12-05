@@ -3,8 +3,10 @@
 const clone = (x) => (x == null ? x : structuredClone(x));
 function match(row, query) {
   return Object.entries(query || {}).every(([k, v]) => {
+    if(k==='$or')return v.some(q=>match(row,q));
     const x = row[k];
     if (v && typeof v === "object" && !Array.isArray(v)) {
+      if("$regex" in v)return new RegExp(v.$regex,v.$options||'').test(String(x||''));
       if ("$in" in v) return v.$in.includes(x);
       if ("$type" in v) return typeof x === v.$type;
       if ("$ne" in v) return x !== v.$ne;
@@ -73,10 +75,11 @@ export function modelDatabase() {
       let selected = records(name).filter((r) => match(r, q));
       return {
         sort(order) {
-          const [k, v] = Object.entries(order)[0];
-          selected.sort((a, b) => (a[k] - b[k]) * v);
+          selected.sort((a,b)=>{for(const [k,v]of Object.entries(order)){const cmp=typeof a[k]==='string'?a[k].localeCompare(b[k]):((a[k]??0)-(b[k]??0));if(cmp)return cmp*v;}return 0;});
           return this;
         },
+        skip(n){selected=selected.slice(n);return this;},
+        limit(n){selected=selected.slice(0,n);return this;},
         async toArray() {
           return selected.map((r) => project(r, options.projection));
         },

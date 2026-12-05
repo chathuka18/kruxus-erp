@@ -101,6 +101,7 @@ try {
   });
   const page = await context.newPage();debugPage=page;
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console",m=>{if(m.type()==='error'&&/Refused|Content Security Policy|violates the following/i.test(m.text()))errors.push(m.text());});
   await page.goto(base);
   await page
     .getByLabel("Email", { exact: true })
@@ -113,15 +114,18 @@ try {
     .getByRole("heading", { name: "Finance overview", exact: true })
     .waitFor();
   actions.push("Login and workspace load");
+  assert.equal(await page.evaluate(()=>localStorage.getItem('kruxus_mern_token')),null);
+  const sessionCookie=(await context.cookies()).find(c=>c.name==='kruxus_session');assert.ok(sessionCookie?.httpOnly);assert.equal(sessionCookie.sameSite,'Strict');
+  actions.push('HTTP-only browser session without a JWT in local storage');
   assert.equal(await page.locator('.topbar').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(206, 43, 0)');
-  await page.getByText('KRUXUS 1.5.0',{exact:true}).waitFor();
+  await page.getByText('KRUXUS 1.6.0',{exact:true}).waitFor();
   const headerBounds=await page.locator('.topbar').boundingBox();assert.equal(headerBounds.height,76);
   const brandBounds=await page.locator('.brand').boundingBox();assert.equal(brandBounds.y,0);assert.equal(brandBounds.height,76);
   await page.getByLabel('Help',{exact:true}).click();
   await page.getByText('KRUXUS workspace help',{exact:true}).waitFor();
   await page.getByLabel('Help',{exact:true}).click();
   actions.push('Orange business header, release marker and working help');
-  async function openScreen(id){await page.getByRole('button',{name:'All screens',exact:true}).click();const panel=page.getByRole('dialog',{name:'All screens',exact:true});await panel.locator(`a[href="#${id}"]`).click();}
+  async function openScreen(id){await page.getByRole('button',{name:'All screens',exact:true}).click();const panel=page.getByRole('dialog',{name:'All screens',exact:true}),link=panel.locator(`a[href="#${id}"]`),heading=(await link.textContent()).trim();await link.click();await page.getByRole('heading',{name:heading,exact:true}).waitFor();}
   await page.getByRole('button',{name:'Receivables',exact:true}).click();
   let workspace=page.getByRole('dialog',{name:'Receivables',exact:true});
   await workspace.getByRole('heading',{name:'Transactions',exact:true}).waitFor();
@@ -164,22 +168,22 @@ try {
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await page.getByRole("button", {name: "Code column menu",exact:true}).click();
   await page.getByRole("button", {name:"Sort Ascending",exact:true}).click();
-  assert.deepEqual(await page.locator("tbody tr td:nth-child(2)").allTextContents(), ["C1","C2","C10"]);
+  await page.waitForFunction(()=>JSON.stringify([...document.querySelectorAll("tbody tr td:nth-child(2)")].map(x=>x.textContent))===JSON.stringify(["C1","C2","C10"]));
   await page.getByRole("button", {name: "Code column menu",exact:true}).click();
   await page.getByRole("button", {name:"Sort Descending",exact:true}).click();
-  assert.deepEqual(await page.locator("tbody tr td:nth-child(2)").allTextContents(), ["C10","C2","C1"]);
+  await page.waitForFunction(()=>JSON.stringify([...document.querySelectorAll("tbody tr td:nth-child(2)")].map(x=>x.textContent))===JSON.stringify(["C10","C2","C1"]));
   actions.push("Natural sorting verified in both directions");
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
   await page.getByLabel("Name", { exact: true }).fill("Edited customer");
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await page.getByText("Edited customer", { exact: true }).waitFor();
   actions.push("Master edit persists with version check");
-  await openScreen('documents');
+  await openScreen('ar-documents');
   await page
-    .getByRole("button", { name: "+ Create Invoices and bills", exact: true })
+    .getByRole("button", { name: "+ Create Invoices (AR)", exact: true })
     .click();
   await page
-    .getByLabel("Party Id", { exact: true })
+    .getByLabel("Customer", { exact: true })
     .selectOption(String(customer.id));
   await page
     .getByLabel("Item line 1", { exact: true })
@@ -193,15 +197,15 @@ try {
   const invoices = await api("/data/documents?companyId=1");
   assert.equal(invoices[0].totalMinor, 300000);
   assert.equal((await api("/data/stocks?companyId=1"))[0].quantity, 8);
-  await openScreen('settlements');
+  await openScreen('ar-payments');
   await page
     .getByRole("button", {
-      name: "+ Create Receipts and payments",
+      name: "+ Create Receipts (AR)",
       exact: true,
     })
     .click();
   await page
-    .getByLabel("Party Id", { exact: true })
+    .getByLabel("Customer", { exact: true })
     .selectOption(String(customer.id));
   await page
     .getByLabel("Allocate " + invoices[0].number, { exact: true })
@@ -218,29 +222,28 @@ try {
     .getByRole("searchbox", { name: "Search all records", exact: true })
     .press("Enter");
   await page
-    .getByRole("heading", { name: "Universal search", exact: true })
+    .getByRole("heading", { name: "Search results", exact: true })
     .waitFor();
   await page
     .getByText(/Browser Laptop/)
     .first()
     .waitFor();
   actions.push("Universal search returns matching records");
-  await page.getByLabel('Search record type',{exact:true}).selectOption('customers');
-  await page.getByLabel('Universal search',{exact:true}).fill('BROWSER+SEARCH@EXAMPLE.TEST');
-  await page.getByLabel('Universal search',{exact:true}).press('Enter');
+  await page.getByRole('searchbox',{name:'Search all records',exact:true}).fill('BROWSER+SEARCH@EXAMPLE.TEST');
+  await page.getByRole('searchbox',{name:'Search all records',exact:true}).press('Enter');
   await page.getByRole('table',{name:'Search results',exact:true}).getByText(/browser\+search@example.test/).waitFor();
   await page.getByRole('searchbox',{name:'Search all records',exact:true}).fill(invoices[0].number);
   await page.getByRole('searchbox',{name:'Search all records',exact:true}).press('Enter');
   await page.getByRole('table',{name:'Search results',exact:true}).getByText(invoices[0].number,{exact:true}).waitFor();
-  assert.equal(await page.getByLabel('Search record type',{exact:true}).inputValue(),'');
+  assert.equal(await page.getByRole('searchbox',{name:'Search all records',exact:true}).count(),1);
   await page.getByRole('table',{name:'Search results',exact:true}).getByRole('button',{name:'Open record',exact:true}).first().click();
   await page.getByRole('heading',{name:'Record #'+invoices[0].id,exact:true}).waitFor();
   await page.getByRole('button',{name:'Back to list',exact:true}).click();
-  await page.getByLabel('Universal search',{exact:true}).fill('NoSuchRecordZZZ');
-  await page.getByLabel('Universal search',{exact:true}).press('Enter');
+  await page.getByRole('searchbox',{name:'Search all records',exact:true}).fill('NoSuchRecordZZZ');
+  await page.getByRole('searchbox',{name:'Search all records',exact:true}).press('Enter');
   await page.getByText(/No records match “NoSuchRecordZZZ”/).waitFor();
-  await page.getByLabel('Universal search',{exact:true}).fill('');
-  await page.getByLabel('Universal search',{exact:true}).press('Enter');
+  await page.getByRole('searchbox',{name:'Search all records',exact:true}).fill('');
+  await page.getByRole('searchbox',{name:'Search all records',exact:true}).press('Enter');
   await page.getByRole('alert').filter({hasText:'Enter a record number'}).waitFor();
   actions.push('Universal search contact lookup, global type reset, record opening and empty feedback');
 
@@ -254,7 +257,7 @@ try {
   await page.getByText("Balanced:", { exact: true }).waitFor();
   actions.push("Trial balance generated");
   for (const view of [
-    "credits","advances","fulfillments","stockCounts","posSessions","posSales","branches","costCenters","budgets","yearCloses","cheques","activities","requisitions","supplierPrices","taxWithholdings","exchangeRates","revaluations","paymentPlans","companies","imports",
+    "ar-credits","ar-advances","ap-documents","ap-payments","ar-credit-memos","ar-debit-memos","ap-credit-memos","ap-debit-memos","units","subaccounts","fulfillments","stockCounts","posSessions","posSales","branches","costCenters","budgets","yearCloses","cheques","activities","requisitions","supplierPrices","taxWithholdings","exchangeRates","revaluations","paymentPlans","companies","imports",
     "accounts",
     "periods",
     "items",
@@ -283,17 +286,17 @@ try {
     await page.getByRole("heading", { name: heading, exact: true }).waitFor();
   }
   actions.push("All implemented module pages open");
-  await openScreen('credits');
-  await page.getByRole('button',{name:'+ Create Credits and returns',exact:true}).click();
+  await openScreen('ar-credits');
+  await page.getByRole('button',{name:'+ Create Credit applications (AR)',exact:true}).click();
   await page.getByLabel('Document Id',{exact:true}).selectOption(String(invoices[0].id));
   await page.getByLabel('Reason',{exact:true}).fill('Browser partial credit');
   await page.getByLabel('Source quantity 1',{exact:true}).fill('0.5');
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await page.getByText('AR_CREDIT',{exact:true}).waitFor();
   actions.push('Partial credit created with source-line quantity form');
-  await openScreen('advances');
-  await page.getByRole('button',{name:'+ Create Customer and supplier advances',exact:true}).click();
-  await page.getByLabel('Party Id',{exact:true}).selectOption(String(customer.id));
+  await openScreen('ar-advances');
+  await page.getByRole('button',{name:'+ Create Prepayments (AR)',exact:true}).click();
+  await page.getByLabel('Customer',{exact:true}).selectOption(String(customer.id));
   await page.getByLabel('Amount',{exact:true}).fill('200');
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await page.getByText('AR_ADVANCE',{exact:true}).waitFor();
@@ -385,6 +388,7 @@ try {
   await page.reload();
   await page.getByText('33 of 33 records',{exact:true}).waitFor();
   await page.getByLabel('Rows per page Customers',{exact:true}).selectOption('10');
+  await page.waitForFunction(()=>document.querySelector('table[aria-label="Customers"] tbody')?.children.length===10);
   assert.equal(await page.getByRole('table',{name:'Customers',exact:true}).locator('tbody tr').count(),10);
   await page.getByRole('button',{name:'Next',exact:true}).click();
   await page.getByText('Page 2 of 4',{exact:true}).waitFor();
@@ -400,7 +404,7 @@ try {
   assert(!pageValues.includes('Browser Customer'));
   actions.push('Pagination and filtered Excel export cover all matching pages');
   await page.screenshot({path:path.join(root,'test-output/dense-record-grid.png'),fullPage:true});
-  await openScreen('documents');
+  await openScreen('ar-documents');
   await page.getByRole('button',{name:'Total column menu',exact:true}).click();
   modal=page.getByRole('dialog',{name:'Sort and filter Total',exact:true});
   await modal.getByLabel('Column filter condition',{exact:true}).selectOption('between');
@@ -410,8 +414,8 @@ try {
   await page.getByText('1 of 1 records',{exact:true}).waitFor();
   const amountDownloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export Excel',exact:true}).click();const amountDownload=await amountDownloadPromise;await amountDownload.saveAs(path.join(root,'test-output/money-units.xlsx'));const amountsWb=new ExcelJS.Workbook();await amountsWb.xlsx.readFile(path.join(root,'test-output/money-units.xlsx'));const values=amountsWb.worksheets[0].getSheetValues();assert(values.some(row=>Array.isArray(row)&&row.includes(3000)));assert(!values.some(row=>Array.isArray(row)&&row.includes(300000)));
   actions.push('Money range uses currency units and Excel exports scaled amounts');
-  await page.getByRole('table',{name:'Invoices and bills',exact:true}).locator('tbody tr').first().click();
-  assert.equal(await page.getByRole('table',{name:'Invoices and bills',exact:true}).locator('tbody tr[aria-selected=true]').count(),1);
+  await page.getByRole('table',{name:'Invoices (AR)',exact:true}).locator('tbody tr').first().click();
+  assert.equal(await page.getByRole('table',{name:'Invoices (AR)',exact:true}).locator('tbody tr[aria-selected=true]').count(),1);
   const toolbarTools=page.locator('.grid-action-strip').getByRole('button',{name:'Export Excel',exact:true});
   await toolbarTools.waitFor();assert.equal(await toolbarTools.getAttribute('title'),'Export Excel');
   const selectedColor=await page.locator('tr[aria-selected=true]').evaluate(el=>getComputedStyle(el).backgroundColor);assert.equal(selectedColor,'rgb(248, 227, 219)');
@@ -436,7 +440,100 @@ try {
   await page.getByRole('alert').filter({hasText:'preparer cannot approve'}).waitFor();
   const bankPDF=page.waitForEvent('download');await page.getByRole('button',{name:'Statement PDF',exact:true}).click();assert((await bankPDF).suggestedFilename().endsWith('.pdf'));
   actions.push('Bank submission, self-approval prevention and PDF export');
-  await openScreen('documents');
+  // New 1.6 acceptance paths run after earlier fixed-count grid checks.
+  assert.equal(await page.locator('.content input[aria-label="Universal search"]').count(),0);
+  assert.equal(await page.locator('nav a[href="#search"]').count(),0);
+  await openScreen('ar-debit-memos');
+  await page.getByRole('button',{name:'+ Create Debit memos (AR)',exact:true}).click();
+  await page.getByLabel('Customer',{exact:true}).selectOption(String(customer.id));
+  await page.getByLabel('Reason',{exact:true}).fill('Browser additional service charge');
+  await page.getByLabel('Description line 1',{exact:true}).fill('Additional service');
+  await page.getByLabel('Price line 1',{exact:true}).fill('50');
+  await page.getByLabel('Account line 1',{exact:true}).selectOption(String(data.accounts.find(a=>a.code==='4000').id));
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.getByRole('button',{name:'Post',exact:true}).click();
+  await page.getByText('POSTED',{exact:true}).waitFor();
+  let memoRecords=await api('/data/memos?companyId=1');
+  assert.equal(memoRecords[0].kind,'AR_DEBIT_MEMO');assert.equal(memoRecords[0].totalMinor,5000);
+  actions.push('AR debit memo draft and posting create an outstanding linked charge');
+  await openScreen('ar-payments');
+  await page.getByRole('button',{name:'+ Create Receipts (AR)',exact:true}).click();
+  await page.getByLabel('Customer',{exact:true}).selectOption(String(customer.id));
+  await page.getByLabel('Receipt / payment total',{exact:true}).fill('150');
+  await page.getByLabel('Bank Reference',{exact:true}).fill('BROWSER-UNAPPLIED-16');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  const unused=(await api('/data/settlements?companyId=1')).find(r=>r.totalMinor===15000);assert.ok(unused.advanceId);
+  await page.getByRole('button',{name:'Apply unapplied balance',exact:true}).click();
+  const target=(await api('/data/documents?companyId=1')).find(d=>d.memoId===memoRecords[0].id);
+  await page.getByLabel('Document Id',{exact:true}).selectOption(String(target.id));
+  await page.getByLabel('Amount',{exact:true}).fill('50');
+  await page.getByRole('button',{name:'Save changes',exact:true}).click();
+  assert.equal((await api('/data/advances?companyId=1')).find(a=>a.id===unused.advanceId).availableMinor,10000);
+  actions.push('Unapplied receipt is later allocated from receipt screen with remaining balance');
+  const browserSupplier=await api('/data/suppliers',{code:'BSUP',name:'Browser supplier'});
+  await openScreen('ap-documents');
+  await page.getByRole('button',{name:'+ Create Bills (AP)',exact:true}).click();
+  await page.getByLabel('Supplier',{exact:true}).selectOption(String(browserSupplier.id));
+  await page.getByLabel('Description line 1',{exact:true}).fill('Supplier service');
+  await page.getByLabel('Price line 1',{exact:true}).fill('200');
+  await page.getByLabel('Account line 1',{exact:true}).selectOption(String(data.accounts.find(a=>a.code==='6000').id));
+  assert.equal(await page.getByLabel('Currency Code',{exact:true}).inputValue(),'LKR');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.getByRole('button',{name:'Post',exact:true}).click();
+  await page.getByText('POSTED',{exact:true}).waitFor();
+  assert.equal(await page.getByText('AR_INVOICE',{exact:true}).count(),0);
+  const bill=(await api('/data/documents?companyId=1')).find(d=>d.partyId===browserSupplier.id);
+  await openScreen('ap-payments');await page.getByRole('button',{name:'+ Create Payments (AP)',exact:true}).click();
+  await page.getByLabel('Supplier',{exact:true}).selectOption(String(browserSupplier.id));
+  await page.getByLabel('Allocate '+bill.number,{exact:true}).fill('100');
+  assert.equal(await page.getByLabel('Bank Reference',{exact:true}).count(),0);
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  const pay=(await api('/data/settlements?companyId=1')).find(r=>r.partyId===browserSupplier.id);assert.match(pay.bank_ref,/^PAY-/);
+  actions.push('Separate AP bill/payment screens default LKR and generate transfer references');
+  await openScreen('ap-debit-memos');await page.getByRole('button',{name:'+ Create Debit memos (AP)',exact:true}).click();
+  await page.getByLabel('Supplier',{exact:true}).selectOption(String(browserSupplier.id));
+  await page.getByLabel('Original invoice / bill',{exact:true}).selectOption(String(bill.id));
+  await page.getByLabel('Reason',{exact:true}).fill('Supplier reduction');
+  await page.getByLabel('Source quantity 1',{exact:true}).fill('0.25');
+  await page.getByRole('button',{name:'Save',exact:true}).click();await page.getByRole('button',{name:'Post',exact:true}).click();
+  await page.getByText('POSTED',{exact:true}).waitFor();
+  actions.push('AP debit adjustment posts from original bill lines');
+  await openScreen('ar-cash-sale');await page.getByRole('button',{name:'+ Create Cash sales (AR)',exact:true}).click();
+  await page.getByLabel('Customer',{exact:true}).selectOption(String(customer.id));
+  await page.getByLabel('Item line 1',{exact:true}).selectOption(String(item.id));
+  await page.getByLabel('Bank Reference',{exact:true}).fill('BROWSER-CASH-16');
+  await page.getByRole('button',{name:'Complete cash sale',exact:true}).click();
+  const cashInvoice=(await api('/data/posSales?companyId=1')).find(p=>p.sessionId===null);
+  assert.ok(cashInvoice);assert.equal((await api('/data/documents?companyId=1')).find(d=>d.id===cashInvoice.documentId).outstandingMinor,0);
+  await page.getByRole('table',{name:'Cash sales (AR)',exact:true}).waitFor();
+  actions.push('AR cash sale posts invoice and fully allocated receipt atomically');
+  await openScreen('reports');await page.getByLabel('Report',{exact:true}).selectOption('profit-loss');await page.getByRole('button',{name:'Generate report',exact:true}).click();
+  await page.getByRole('heading',{name:'Statement of profit or loss',exact:true}).waitFor();
+  await page.getByText('Gross profit',{exact:true}).waitFor();
+  const financialPDF=page.waitForEvent('download');await page.getByRole('button',{name:'Export PDF',exact:true}).click();assert((await financialPDF).suggestedFilename().endsWith('.pdf'));
+  await page.screenshot({path:path.join(root,'test-output/financial-statement-16.png'),fullPage:true});
+  actions.push('Structured P&L statement and PDF export');
+  await openScreen('customers');
+  await page.getByText('33 of 33 records',{exact:true}).waitFor();
+  const menuButton=page.getByRole('button',{name:'Name column menu',exact:true});await menuButton.click();
+  const popover=page.getByRole('dialog',{name:'Sort and filter Name',exact:true});assert(await popover.locator('..').evaluate(el=>getComputedStyle(el).backgroundColor)==='rgba(0, 0, 0, 0)');
+  await page.screenshot({path:path.join(root,'test-output/column-filter-16.png'),fullPage:true});await page.keyboard.press('Escape');
+  actions.push('Column-local filter popover preserves visible grid');
+  await openScreen('subaccounts');await page.getByRole('button',{name:'+ Create GL subaccounts',exact:true}).click();
+  await page.getByLabel('Code',{exact:true}).fill('CHILLI-UI');await page.getByLabel('Name',{exact:true}).fill('Chilli inventory');await page.getByRole('button',{name:'Save',exact:true}).click();
+  const newSub=(await api('/data/subaccounts?companyId=1')).find(s=>s.code==='CHILLI-UI');
+  await openScreen('units');await page.getByRole('button',{name:'+ Create Units of measure',exact:true}).click();
+  await page.getByLabel('Code',{exact:true}).fill('WEIGHT-UI');await page.getByLabel('Name',{exact:true}).fill('Defined weight unit');await page.getByLabel('Dimension',{exact:true}).selectOption('WEIGHT');await page.getByRole('button',{name:'Save',exact:true}).click();
+  await openScreen('items');await page.getByRole('button',{name:'+ Create Items',exact:true}).click();
+  await page.getByLabel('Code',{exact:true}).fill('CHILLI-UI');await page.getByLabel('Name',{exact:true}).fill('Chilli in kg');await page.getByLabel('Unit Of Measure',{exact:true}).selectOption('KG');await page.getByLabel('Default GL subaccount',{exact:true}).selectOption(String(newSub.id));await page.getByRole('button',{name:'Save',exact:true}).click();
+  const created=(await api('/data/items?companyId=1')).find(i=>i.code==='CHILLI-UI');assert.equal(created.unitOfMeasure,'KG');assert.equal(created.subaccountId,newSub.id);
+  actions.push('Defined weight UOM, GL subaccount and complete item creation forms');
+  await openScreen('inventory-reports');const inventoryChoices=await page.getByLabel('Catalog report',{exact:true}).locator('option').evaluateAll(nodes=>nodes.map(n=>n.value));assert(inventoryChoices.length>0&&inventoryChoices.every(v=>v.startsWith('inv-')));
+  await openScreen('ap-reports');const apChoices=await page.getByLabel('Catalog report',{exact:true}).locator('option').evaluateAll(nodes=>nodes.map(n=>n.value));assert(apChoices.length>0&&apChoices.every(v=>v.startsWith('ap-')));
+  actions.push('Workspace report catalogs show related inventory and AP reports only');
+
+
+  await openScreen('ar-documents');
   await page.screenshot({
     path: path.join(root, "test-output/workspace.png"),
     fullPage: true,

@@ -1,6 +1,6 @@
 # KRUXUS — MERN source project
 
-**Current release: 1.5.0.** Four-phase bank reconciliation update. Read [docs/BANK-RECONCILIATION-GUIDE.md](docs/BANK-RECONCILIATION-GUIDE.md) and [docs/BANK-SPEC-COVERAGE.md](docs/BANK-SPEC-COVERAGE.md). Keep your existing MERN .env and database; do not repeat setup or bootstrap. The orange workspace UI is retained.
+**Current release: 1.6.0.** Separate AR/AP workspaces, memos, receipts/prepayments, improved master loading, column filtering, UOM/subaccounts and structured P&L. Existing MERN users: read [docs/UPDATE-1.6-GUIDE.md](docs/UPDATE-1.6-GUIDE.md) first. Keep your existing `.env` and database; do not repeat setup/bootstrap. Review [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) before a client cutover.
 
 
 **Release 1.3.0:** categorized workspaces and universal-search improvements. Read [docs/WORKSPACES-AND-SEARCH.md](docs/WORKSPACES-AND-SEARCH.md) for navigation and a data-preserving upgrade.
@@ -37,7 +37,7 @@ In a second Terminal in the same folder:
 npm run frontend
 ```
 
-Open **http://localhost:5173** and use the email/password printed by setup. Keep both Terminals open. Alternatively, after setup/bootstrap use `npm run build` followed by `npm start` and open **http://localhost:8080** for the built frontend and backend together.
+Open **http://localhost:5173** and use the email/password printed by setup. Keep both Terminals open. Alternatively, after setup/bootstrap use `npm run build` followed by `npm run preview` and open **http://localhost:8080** for the built frontend and backend together.
 
 ## Modules
 

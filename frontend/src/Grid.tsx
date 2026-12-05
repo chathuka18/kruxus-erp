@@ -82,6 +82,7 @@ export function inferColumns(rows: Row[], screen: string): Column[] {
     "paymentMethod",
     "totalMinor",
     "outstandingMinor",
+    "paidAppliedMinor",
     "quantity",
     "valueMinor",
   ];
@@ -548,7 +549,9 @@ function Modal({
   title,
   children,
   onClose,
+  anchor,
 }: {
+  anchor?: DOMRect;
   title: string;
   children: React.ReactNode;
   onClose: () => void;
@@ -562,7 +565,13 @@ function Modal({
           'button,input,select,textarea,[tabindex="0"]',
         ) || [],
       ).filter((e) => !e.hasAttribute("disabled"));
-    focusable()[0]?.focus();
+    (anchor
+      ? ref.current?.querySelector<HTMLElement>(
+          'input:not([type="checkbox"]),select',
+        )
+      : null
+    )?.focus();
+    if (!ref.current?.contains(document.activeElement)) focusable()[0]?.focus();
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -589,14 +598,35 @@ function Modal({
   }, []);
   return createPortal(
     <div
-      className="grid-modal-backdrop"
+      className={
+        anchor
+          ? "grid-modal-backdrop grid-popover-backdrop"
+          : "grid-modal-backdrop"
+      }
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         ref={ref}
-        className="grid-modal"
+        className={anchor ? "grid-modal column-filter-popover" : "grid-modal"}
+        style={
+          anchor
+            ? {
+                position: "fixed",
+                left: Math.max(
+                  8,
+                  Math.min(anchor.left, window.innerWidth - 392),
+                ),
+                top: Math.max(
+                  8,
+                  Math.min(anchor.bottom + 4, window.innerHeight - 480),
+                ),
+                width: Math.min(380, window.innerWidth - 16),
+                maxHeight: "min(75vh,470px)",
+              }
+            : undefined
+        }
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -1204,6 +1234,8 @@ export function DataGrid({
   actions,
   columns: given,
   gridKey: givenKey,
+  remoteKind,
+  revision,
 }: {
   rows: Row[];
   name: string;
@@ -1211,6 +1243,8 @@ export function DataGrid({
   actions?: (r: Row) => React.ReactNode;
   columns?: Column[];
   gridKey?: string;
+  remoteKind?: string;
+  revision?: number;
 }) {
   const screen = location.hash.slice(1) || "dashboard",
     gridKey = (givenKey || `${screen}:${name}`).slice(0, 160),
@@ -1227,7 +1261,19 @@ export function DataGrid({
       () => given || inferColumns(normalized, screen),
       [given, normalized, screen],
     ),
-    grid = useGrid(normalized, columns, company, gridKey, screen);
+    localGrid = useGrid(normalized, columns, company, gridKey, screen);
+  const [remote, setRemote] = useState<{
+      rows: Row[];
+      total: number;
+      unfilteredTotal: number;
+    }>({ rows: [], total: 0, unfilteredTotal: 0 }),
+    [remoteError, setRemoteError] = useState(""),
+    [remoteBusy, setRemoteBusy] = useState(false);
+  const grid = {
+    ...localGrid,
+    rows: remoteKind ? remote.rows : localGrid.rows,
+    error: remoteKind ? remoteError : localGrid.error,
+  };
   const [inline, setInline] = useState(false),
     [page, setPage] = useState(1),
     [selectedRow, setSelectedRow] = useState<string | null>(null),
@@ -1238,13 +1284,44 @@ export function DataGrid({
       .map((k) => columns.find((c) => c.key === k))
       .filter(Boolean) as Column[],
     keys = visible.length ? visible : columns.slice(0, 12),
-    pages = Math.max(1, Math.ceil(grid.rows.length / grid.state.pageSize)),
+    pages = Math.max(
+      1,
+      Math.ceil(
+        (remoteKind ? remote.total : grid.rows.length) / grid.state.pageSize,
+      ),
+    ),
     currentPage = Math.min(page, pages);
   useEffect(() => setPage(1), [grid.state]);
-  const pageRows = grid.rows.slice(
-    (currentPage - 1) * grid.state.pageSize,
-    currentPage * grid.state.pageSize,
-  );
+  useEffect(() => {
+    if (!remoteKind) return;
+    let active = true;
+    setRemoteBusy(true);
+    const handle = setTimeout(async () => {
+      try {
+        const r = await api(
+          `/masters/${remoteKind}/grid?companyId=${company.id}&offset=${(page - 1) * grid.state.pageSize}&limit=${grid.state.pageSize}&state=${encodeURIComponent(JSON.stringify(grid.state))}`,
+        );
+        if (active) {
+          setRemote(r);
+          setRemoteError("");
+        }
+      } catch (e: any) {
+        if (active) setRemoteError(e.message);
+      } finally {
+        if (active) setRemoteBusy(false);
+      }
+    }, 180);
+    return () => {
+      active = false;
+      clearTimeout(handle);
+    };
+  }, [remoteKind, company.id, grid.state, page, revision]);
+  const pageRows = remoteKind
+    ? remote.rows
+    : grid.rows.slice(
+        (currentPage - 1) * grid.state.pageSize,
+        currentPage * grid.state.pageSize,
+      );
   const filterCell = (r: Row, c: Column) => {
     let value = r[c.key];
     if (c.type === "money" && value != null)
@@ -1267,7 +1344,7 @@ export function DataGrid({
     setBusy(true);
     setDownloadError("");
     try {
-      const source = all
+      let source = all
         ? queryRows(
             normalized,
             { ...grid.state, search: "", quick: [], advanced: null },
@@ -1275,6 +1352,19 @@ export function DataGrid({
             day(),
           )
         : grid.rows;
+      if (remoteKind) {
+        const state = all
+          ? { ...grid.state, search: "", quick: [], advanced: null }
+          : grid.state;
+        const result = await api(
+          `/masters/${remoteKind}/grid?companyId=${company.id}&offset=0&limit=20000&state=${encodeURIComponent(JSON.stringify(state))}`,
+        );
+        if (result.total > 20000)
+          throw Error(
+            "Narrow the filters to 20,000 matching records or fewer for one export.",
+          );
+        source = result.rows;
+      }
       await (format === "pdf" ? pdf : excel)(
         source,
         keys.map((c) => c.key),
@@ -1324,6 +1414,7 @@ export function DataGrid({
           </select>
         </label>
       </div>
+      {remoteBusy && <p role="status">Loading matching records…</p>}
       {downloadError && <p role="alert">{downloadError}</p>}
       <div className="table-scroll">
         <table className="data-table" aria-label={name}>
@@ -1410,7 +1501,7 @@ export function DataGrid({
             {!pageRows.length && (
               <tr>
                 <td colSpan={keys.length + (actions ? 1 : 0)}>
-                  {grid.error
+                  {remoteBusy?"Loading matching records…":grid.error
                     ? "Correct the filter conditions above."
                     : "No records match this view."}
                 </td>
@@ -1421,7 +1512,8 @@ export function DataGrid({
       </div>
       <div className="grid-pagination">
         <span className="grid-range" role="status">
-          {grid.rows.length} of {normalized.length} records
+          {remoteKind ? remote.total : grid.rows.length} of{" "}
+          {remoteKind ? remote.unfilteredTotal : normalized.length} records
         </span>
         <button
           type="button"
@@ -1484,6 +1576,7 @@ export function GridColumnHeader({
   column: Column;
   grid: GridModel;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false),
     [draft, setDraft] = useState<Rule>(newRule(c)),
     [error, setError] = useState("");
@@ -1509,6 +1602,7 @@ export function GridColumnHeader({
     >
       <button
         type="button"
+        ref={trigger}
         className="sort-button"
         aria-label={`${c.label} column menu`}
         onClick={() => {
@@ -1530,6 +1624,7 @@ export function GridColumnHeader({
       </button>
       {open && (
         <Modal
+          anchor={trigger.current?.getBoundingClientRect()}
           title={`Sort and filter ${c.label}`}
           onClose={() => setOpen(false)}
         >

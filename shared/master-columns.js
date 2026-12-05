@@ -1,0 +1,20 @@
+export const masterColumns = [
+  ["id", "ID", "number"],
+  ["code", "Code", "text"],
+  ["name", "Name", "text"],
+  ["email", "Email", "text"],
+  ["phone", "Phone", "text"],
+  ["isActive", "Is active", "boolean"],
+  ["address", "Address", "text"],
+  ["taxNumber", "Tax number", "text"],
+  ["termsDays", "Terms days", "number"],
+  ["controlAccountId", "Control account ID", "number"],
+  ["creditLimitMinor", "Credit limit", "money"],
+  ["version", "Version", "number"],
+  ["createdAt", "Created at", "text"],
+].map(([key, label, type]) => ({
+  key,
+  label,
+  type,
+  scale: type === "money" ? 100 : 1,
+}));

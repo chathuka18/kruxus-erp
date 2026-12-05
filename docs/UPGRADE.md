@@ -1,3 +1,7 @@
+# Release 1.6 upgrade
+
+Follow UPDATE-1.6-GUIDE.md for the current release. Back up, preserve MERN .env/database/JWT secret, run npm ci and npm run migrate (schema 5). Do not reseed/reset existing records. New browser sessions use HTTP-only cookies; production requires HTTPS.
+
 # Keep existing data safe
 
 ## If your current application uses Spring Boot/MySQL

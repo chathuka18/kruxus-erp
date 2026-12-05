@@ -1,3 +1,7 @@
+# Release 1.6.0 — 5 December 2026
+
+Requested AR/AP/UI/master-data changes are mapped in REQUEST-COVERAGE-1.6.md. Read UPDATE-1.6-GUIDE.md for upgrade/use, and PRODUCTION-READINESS.md for tested scope and remaining limits. Schema 5 is additive/index-only; existing financial records/numbers remain. New invoice/bill sequences initialize lazily from legacy maxima.
+
 # Release 1.5.0 — 2 December 2026
 
 All four bank-reconciliation phases: references/cheques/duplicates, multi-format statement import, tiered matching and two-panel workspace, independent approval/locks/reports/audit and scheduled matching. Existing financial records are preserved; schema 4 is index-only. Read BANK-SPEC-COVERAGE.md for FX, deployment and pilot limits.

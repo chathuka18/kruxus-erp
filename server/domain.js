@@ -1,4 +1,5 @@
-import * as bankReference from './bank-reference.js';
+import { nextNumber } from "./enhancements.js";
+import * as bankReference from "./bank-reference.js";
 import { fail } from "./db.js";
 import { rate, convert } from "./currency.js";
 import { track } from "./tracking.js";
@@ -15,6 +16,12 @@ import {
   hash,
 } from "./values.js";
 export const TYPES = {
+  units: {
+    module: "INVENTORY",
+    fields: ["code", "name", "dimension", "isActive"],
+  },
+  subaccounts: { module: "ACCOUNTING", fields: ["code", "name", "isActive"] },
+  memos: { module: "TRADE" },
   accounts: {
     module: "ACCOUNTING",
     fields: [
@@ -22,6 +29,7 @@ export const TYPES = {
       "name",
       "accountType",
       "normalBalance",
+      "financialCategory",
       "isCashAccount",
       "isActive",
     ],
@@ -39,7 +47,9 @@ export const TYPES = {
       "phone",
       "address",
       "taxNumber",
-      "termsDays", "mandateNumber", "bankPayerNames",
+      "termsDays",
+      "mandateNumber",
+      "bankPayerNames",
       "creditLimitMinor",
       "controlAccountId",
       "isActive",
@@ -54,7 +64,10 @@ export const TYPES = {
       "phone",
       "address",
       "taxNumber",
-      "termsDays", "mandateNumber", "bankPayerNames", "bankAccountNumber",
+      "termsDays",
+      "mandateNumber",
+      "bankPayerNames",
+      "bankAccountNumber",
       "controlAccountId",
       "isActive",
     ],
@@ -74,6 +87,7 @@ export const TYPES = {
       "warrantyMonths",
       "preferredSupplierId",
       "unitOfMeasure",
+      "subaccountId",
       "salesPriceMinor",
       "inventoryAccountId",
       "cogsAccountId",
@@ -99,7 +113,33 @@ export const TYPES = {
   },
   bankAccounts: {
     module: "BANKING",
-    fields: ["code", "name", "accountNumber", "glAccountId", "isActive", "nextChequeNumber", "lastChequeNumber", "currencyCode", "bankName", "branch", "chargesAccountId", "interestAccountId", "suspenseAccountId", "fxAccountId", "clearingAccountId", "openingReconciledDate", "openingReconciledBalanceMinor", "amountToleranceMinor", "dateWindowDays", "chequeWindowDays", "autoConfirmScore", "suggestScore", "maxGroupItems", "columnMapping", "referencePatterns"],
+    fields: [
+      "code",
+      "name",
+      "accountNumber",
+      "glAccountId",
+      "isActive",
+      "nextChequeNumber",
+      "lastChequeNumber",
+      "currencyCode",
+      "bankName",
+      "branch",
+      "chargesAccountId",
+      "interestAccountId",
+      "suspenseAccountId",
+      "fxAccountId",
+      "clearingAccountId",
+      "openingReconciledDate",
+      "openingReconciledBalanceMinor",
+      "amountToleranceMinor",
+      "dateWindowDays",
+      "chequeWindowDays",
+      "autoConfirmScore",
+      "suggestScore",
+      "maxGroupItems",
+      "columnMapping",
+      "referencePatterns",
+    ],
   },
   documents: { module: "TRADE" },
   settlements: { module: "TRADE" },
@@ -154,7 +194,8 @@ export async function account(s, id, type) {
 }
 export async function active(s, kind, id) {
   const r = await s.get(kind, positive(id));
-  if (r.isActive === false) fail("Selected master record is inactive");
+  if (r.isActive === false || r.deleted)
+    fail("Selected master record is inactive");
   return r;
 }
 export async function openPeriod(s, when) {
@@ -168,9 +209,12 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
   await openPeriod(s, when);
   if (!Array.isArray(lines) || lines.length < 2)
     fail("At least two journal lines are required");
-  const completed = [...await s.all("bankReconciliations", { status: "COMPLETED" }),...await s.all("bankReconSessions",{status:"APPROVED"})];
+  const completed = [
+    ...(await s.all("bankReconciliations", { status: "COMPLETED" })),
+    ...(await s.all("bankReconSessions", { status: "APPROVED" })),
+  ];
   for (const reconciliation of completed)
-    if (when <= (reconciliation.date||reconciliation.periodTo)) {
+    if (when <= (reconciliation.date || reconciliation.periodTo)) {
       const bank = await s.get("bankAccounts", reconciliation.bankAccountId);
       if (lines.some((l) => Number(l.accountId) === bank.glAccountId))
         fail(
@@ -189,9 +233,11 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
     await account(s, line.accountId);
     debit += dr;
     credit += cr;
+    if (line.subaccountId) await active(s, "subaccounts", line.subaccountId);
     if (line.costCenterId) await active(s, "costCenters", line.costCenterId);
     if (line.branchId) await active(s, "branches", line.branchId);
     rows.push({
+      ...(line.subaccountId ? { subaccountId: Number(line.subaccountId) } : {}),
       ...(line.costCenterId ? { costCenterId: Number(line.costCenterId) } : {}),
       ...(line.branchId ? { branchId: Number(line.branchId) } : {}),
       accountId: Number(line.accountId),
@@ -200,10 +246,17 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
       description: String(line.description || memo).slice(0, 500),
     });
   }
-  if(!lines.some(l=>l.debitMinor||l.creditMinor))fail('Journal has no amount');
+  if (!lines.some((l) => l.debitMinor || l.creditMinor))
+    fail("Journal has no amount");
   if (!Number.isSafeInteger(debit) || debit !== credit)
     fail("Journal debits must equal credits");
-  const bankRefs=await bankReference.journalReferences(s,when,rows,sourceType,sourceId);
+  const bankRefs = await bankReference.journalReferences(
+    s,
+    when,
+    rows,
+    sourceType,
+    sourceId,
+  );
   const entry = await s.add("journals", {
     entryDate: when,
     memo: text(memo, "Memo", 1000),
@@ -213,9 +266,18 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
     status: "POSTED",
     totalMinor: debit,
   });
-  for(const ref of bankRefs)await s.set("bankReferences",ref.id,{journalId:entry.id,status:"POSTED"});
-  s.createdJournalIds=[...(s.createdJournalIds||[]),entry.id];
-  s.affectedBankIds=[...new Set([...(s.affectedBankIds||[]),...bankRefs.map(r=>r.bankAccountId).filter(Boolean)])];
+  for (const ref of bankRefs)
+    await s.set("bankReferences", ref.id, {
+      journalId: entry.id,
+      status: "POSTED",
+    });
+  s.createdJournalIds = [...(s.createdJournalIds || []), entry.id];
+  s.affectedBankIds = [
+    ...new Set([
+      ...(s.affectedBankIds || []),
+      ...bankRefs.map((r) => r.bankAccountId).filter(Boolean),
+    ]),
+  ];
   await s.audit("JOURNAL_POSTED", entry.id);
   return entry;
 }
@@ -316,6 +378,8 @@ export async function moveStock(
     itemId: Number(itemId),
     warehouseId: Number(warehouseId),
     quantity4: sign * quantity4,
+    subaccountId: item.subaccountId || null,
+    unitOfMeasure: item.unitOfMeasure,
     valueMinor: sign * cost,
     date: when,
     reference,
@@ -329,10 +393,23 @@ export async function master(s, kind, b, old) {
   for (const key of def.fields) if (b[key] !== undefined) row[key] = b[key];
   row.code = text(row.code, "Code", 80);
   row.name = text(row.name || row.code, "Name");
+  if (b.isActive !== undefined && typeof b.isActive !== "boolean")
+    fail("Active flag must be true or false");
   row.isActive = row.isActive !== false;
   if (old) {
     version(old, b);
     if (old.code !== row.code) fail("Existing master codes are immutable");
+  }
+  if (kind === "units" && !/^[A-Z][A-Z0-9_-]{0,14}$/.test(row.code))
+    fail("Unit code must be uppercase letters/digits (maximum 15)");
+  if (kind === "units") {
+    row.dimension = text(row.dimension || "QUANTITY", "Dimension", 30);
+    if (
+      !["QUANTITY", "WEIGHT", "VOLUME", "LENGTH", "PACKAGING"].includes(
+        row.dimension,
+      )
+    )
+      fail("Select a valid UOM dimension");
   }
   if (kind === "accounts") {
     if (
@@ -342,6 +419,16 @@ export async function master(s, kind, b, old) {
       !["DEBIT", "CREDIT"].includes(row.normalBalance)
     )
       fail("Invalid account classification");
+    if (row.financialCategory) {
+      const allowed =
+        row.accountType === "INCOME"
+          ? ["REVENUE", "OTHER_INCOME"]
+          : row.accountType === "EXPENSE"
+            ? ["COST_OF_SALES", "OPERATING_EXPENSE", "OTHER_EXPENSE"]
+            : [];
+      if (!allowed.includes(row.financialCategory))
+        fail("Financial category does not match account type");
+    }
     if (
       row.isCashAccount &&
       (row.accountType !== "ASSET" || row.normalBalance !== "DEBIT")
@@ -373,6 +460,19 @@ export async function master(s, kind, b, old) {
     row.status = "OPEN";
   }
   if (["customers", "suppliers"].includes(kind)) {
+    for (const [key, max] of [
+      ["email", 254],
+      ["phone", 50],
+      ["address", 2000],
+      ["taxNumber", 100],
+    ]) {
+      if (row[key] != null && typeof row[key] !== "string")
+        fail(key + " must be text");
+      row[key] = String(row[key] || "").trim();
+      if (row[key].length > max) fail(key + " is too long");
+    }
+    if (row.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email))
+      fail("Enter a valid email address");
     row.termsDays = num(row.termsDays || 0, "Terms");
     row.controlAccountId = Number(
       row.controlAccountId ||
@@ -396,7 +496,19 @@ export async function master(s, kind, b, old) {
     if (old && row.controlAccountId !== old.controlAccountId)
       fail("Control account cannot be changed on an existing party");
   }
-  if(['customers','suppliers'].includes(kind)){for(const key of ['mandateNumber','bankPayerNames','bankAccountNumber']){if(row[key]!=null&&typeof row[key]!=='string')fail(key+' must be text');row[key]=String(row[key]||'').trim().slice(0,key==='bankPayerNames'?2000:35);}}
+  if (["customers", "suppliers"].includes(kind)) {
+    for (const key of [
+      "mandateNumber",
+      "bankPayerNames",
+      "bankAccountNumber",
+    ]) {
+      if (row[key] != null && typeof row[key] !== "string")
+        fail(key + " must be text");
+      row[key] = String(row[key] || "")
+        .trim()
+        .slice(0, key === "bankPayerNames" ? 2000 : 35);
+    }
+  }
   if (kind === "items") {
     if (!["STOCK", "SERVICE"].includes(row.itemType))
       fail("Item type must be STOCK or SERVICE");
@@ -421,7 +533,35 @@ export async function master(s, kind, b, old) {
     if (!["WAC", "FIFO"].includes(row.costingMethod))
       fail("Costing must be WAC or FIFO");
     row.salesPriceMinor = num(row.salesPriceMinor || 0);
-    row.unitOfMeasure = row.unitOfMeasure || "UNIT";
+    row.unitOfMeasure = String(row.unitOfMeasure || "UNIT")
+      .trim()
+      .toUpperCase();
+    const builtins = ["UNIT", "KG", "G", "L", "ML", "M", "BOX", "PACK"];
+    const configured = (await s.all("units", { code: row.unitOfMeasure }))[0];
+    if (
+      configured?.isActive === false ||
+      (!builtins.includes(row.unitOfMeasure) &&
+        !configured &&
+        !(
+          old &&
+          String(old.unitOfMeasure || "UNIT")
+            .trim()
+            .toUpperCase() === row.unitOfMeasure
+        ))
+    )
+      fail("Select a defined active unit of measure");
+    if (
+      old &&
+      row.unitOfMeasure !==
+        String(old.unitOfMeasure || "UNIT")
+          .trim()
+          .toUpperCase() &&
+      (await s.all("stockMoves", { itemId: old.id })).length
+    )
+      fail("Unit cannot change after stock movements; create a new item");
+    if (row.subaccountId)
+      row.subaccountId = (await active(s, "subaccounts", row.subaccountId)).id;
+
     if (
       old &&
       (row.itemType !== old.itemType || row.costingMethod !== old.costingMethod)
@@ -472,10 +612,36 @@ export async function master(s, kind, b, old) {
     }
   }
   if (kind === "bankAccounts") {
-    row.currencyCode=old?.currencyCode||(await s.collection('companies').findOne({id:s.companyId})).baseCurrency;
-    if(old&&String(row.accountNumber||'').startsWith('••••'))row.accountNumber=old.accountNumber;
-    const controlled=["nextChequeNumber","lastChequeNumber","currencyCode","chargesAccountId","interestAccountId","suspenseAccountId","fxAccountId","clearingAccountId","openingReconciledDate","openingReconciledBalanceMinor","amountToleranceMinor","dateWindowDays","chequeWindowDays","autoConfirmScore","suggestScore","maxGroupItems","columnMapping","referencePatterns"];
-    if(controlled.some(k=>b[k]!=null))fail("Use Bank reconciliation settings for controlled bank configuration");
+    row.currencyCode =
+      old?.currencyCode ||
+      (await s.collection("companies").findOne({ id: s.companyId }))
+        .baseCurrency;
+    if (old && String(row.accountNumber || "").startsWith("••••"))
+      row.accountNumber = old.accountNumber;
+    const controlled = [
+      "nextChequeNumber",
+      "lastChequeNumber",
+      "currencyCode",
+      "chargesAccountId",
+      "interestAccountId",
+      "suspenseAccountId",
+      "fxAccountId",
+      "clearingAccountId",
+      "openingReconciledDate",
+      "openingReconciledBalanceMinor",
+      "amountToleranceMinor",
+      "dateWindowDays",
+      "chequeWindowDays",
+      "autoConfirmScore",
+      "suggestScore",
+      "maxGroupItems",
+      "columnMapping",
+      "referencePatterns",
+    ];
+    if (controlled.some((k) => b[k] != null))
+      fail(
+        "Use Bank reconciliation settings for controlled bank configuration",
+      );
     row.glAccountId = Number(row.glAccountId);
     const a = await account(s, row.glAccountId, "ASSET");
     if (!a.isCashAccount) fail("Select a cash-enabled GL account");
@@ -508,9 +674,14 @@ export async function master(s, kind, b, old) {
     }
   if (kind === "approvalPolicies") {
     if (
-      !["DOCUMENT", "ORDER", "JOURNAL", "BANK", "RECONCILIATION"].includes(
-        row.entityType,
-      )
+      ![
+        "DOCUMENT",
+        "ORDER",
+        "JOURNAL",
+        "BANK",
+        "RECONCILIATION",
+        "MEMO",
+      ].includes(row.entityType)
     )
       fail("Invalid approval entity");
     if (!Array.isArray(row.approverIds) || !row.approverIds.length)
@@ -588,9 +759,13 @@ export async function calculateLines(s, lines, ar) {
       accountId !== item.inventoryAccountId
     )
       fail("Stock purchases must use the item inventory account");
+    const subaccountId = raw.subaccountId || item?.subaccountId;
+    if (subaccountId) await active(s, "subaccounts", subaccountId);
     if (raw.costCenterId) await active(s, "costCenters", raw.costCenterId);
     if (raw.branchId) await active(s, "branches", raw.branchId);
     out.push({
+      ...(subaccountId ? { subaccountId: Number(subaccountId) } : {}),
+      unitOfMeasure: item?.unitOfMeasure || "UNIT",
       ...(raw.costCenterId ? { costCenterId: Number(raw.costCenterId) } : {}),
       ...(raw.branchId ? { branchId: Number(raw.branchId) } : {}),
       tags: raw.tags || [],
@@ -674,7 +849,11 @@ export async function document(s, b, old) {
     : await s.add("documents", row);
   if (!old)
     await s.set("documents", result.id, {
-      number: `${ar ? "INV" : "BILL"}-${result.id}`,
+      number: await nextNumber(
+        s,
+        ar ? "AR_INVOICE" : "AP_BILL",
+        ar ? "INV" : "BILL",
+      ),
     });
   await invalidate(s, "DOCUMENT", result.id);
   await s.audit(old ? "DOCUMENT_EDITED" : "DOCUMENT_CREATED", result.id);
@@ -713,7 +892,8 @@ export async function postDocument(s, id) {
   const d = await s.get("documents", id);
   if (d.status === "POSTED") return d;
   if (d.status !== "DRAFT") fail("Document is not a draft", 409);
-  await approved(s, "DOCUMENT", d);
+  if (!(d.memoId && s.postingMemoId === d.memoId))
+    await approved(s, "DOCUMENT", d);
   await openPeriod(s, d.date);
   const ar = d.kind === "AR_INVOICE",
     party = await active(s, ar ? "customers" : "suppliers", d.partyId);
@@ -739,6 +919,7 @@ export async function postDocument(s, id) {
   const lines = [];
   for (const l of d.lines) {
     entries.push({
+      ...(l.subaccountId ? { subaccountId: l.subaccountId } : {}),
       ...(l.costCenterId ? { costCenterId: l.costCenterId } : {}),
       ...(l.branchId ? { branchId: l.branchId } : {}),
       accountId:
@@ -772,8 +953,16 @@ export async function postDocument(s, id) {
         );
         if (ar && costMinor)
           entries.push(
-            { accountId: item.cogsAccountId, debitMinor: costMinor },
-            { accountId: item.inventoryAccountId, creditMinor: costMinor },
+            {
+              accountId: item.cogsAccountId,
+              subaccountId: l.subaccountId,
+              debitMinor: costMinor,
+            },
+            {
+              accountId: item.inventoryAccountId,
+              subaccountId: l.subaccountId,
+              creditMinor: costMinor,
+            },
           );
       }
     }
@@ -804,8 +993,8 @@ export async function settlement(s, b) {
   date(b.date);
   const cash = await account(s, b.cashAccountId, "ASSET");
   if (!cash.isCashAccount) fail("Choose a cash-enabled GL account");
-  if (!Array.isArray(b.allocations) || !b.allocations.length)
-    fail("Allocate to at least one open document");
+  if (!Array.isArray(b.allocations))
+    fail("Enter allocations or an unapplied receipt/payment amount");
   let total = 0;
   const seen = new Set(),
     allocations = [];
@@ -832,10 +1021,20 @@ export async function settlement(s, b) {
         (d.outstandingCurrencyMinor ?? d.outstandingMinor) - value,
     });
   }
+  const allocated = total;
+  total =
+    b.amountMinor == null
+      ? total
+      : num(b.amountMinor, "Receipt/payment total", 1);
+  if (total < allocated) fail("Allocated amount exceeds receipt/payment total");
+  const unapplied = total - allocated;
   num(total, "Settlement", 1);
+  const advanceControl = unapplied
+    ? await standard(s, ar ? "2300" : "1500")
+    : null;
   const withholding = num(b.withholdingMinor || 0, "Withholding");
-  if (withholding >= total)
-    fail("Withholding must be below the settlement total");
+  if (withholding >= total || (withholding && withholding >= allocated))
+    fail("Withholding must be below the allocated invoice/bill amount");
   if (withholding)
     await account(s, b.withholdingAccountId, ar ? "ASSET" : "LIABILITY");
   const result = await s.add("settlements", {
@@ -846,12 +1045,26 @@ export async function settlement(s, b) {
     date: b.date,
     cashAccountId: cash.id,
     totalMinor: total,
+    allocatedMinor: allocated,
+    unappliedMinor: unapplied,
     allocations,
     status: "POSTED",
     reference: String(b.reference || ""),
   });
-  const ref=await bankReference.captureReference(s,b,{sourceCollection:"settlements",sourceId:result.id,glAccountId:cash.id,amountMinor:total-withholding,direction:ar?"IN":"OUT",partyId:party.id,kind:b.kind,date:b.date});
-  await s.set("settlements",result.id,{...bankReference.referenceFields(ref),number:ref.documentNumber});
+  const ref = await bankReference.captureReference(s, b, {
+    sourceCollection: "settlements",
+    sourceId: result.id,
+    glAccountId: cash.id,
+    amountMinor: total - withholding,
+    direction: ar ? "IN" : "OUT",
+    partyId: party.id,
+    kind: b.kind,
+    date: b.date,
+  });
+  await s.set("settlements", result.id, {
+    ...bankReference.referenceFields(ref),
+    number: ref.documentNumber,
+  });
   const entry = await journal(
     s,
     b.date,
@@ -869,10 +1082,22 @@ export async function settlement(s, b) {
             },
           ]
         : []),
-      {
-        accountId: party.controlAccountId,
-        [ar ? "creditMinor" : "debitMinor"]: total,
-      },
+      ...(allocated
+        ? [
+            {
+              accountId: party.controlAccountId,
+              [ar ? "creditMinor" : "debitMinor"]: allocated,
+            },
+          ]
+        : []),
+      ...(unapplied
+        ? [
+            {
+              accountId: advanceControl,
+              [ar ? "creditMinor" : "debitMinor"]: unapplied,
+            },
+          ]
+        : []),
     ],
     b.kind,
     result.id,
@@ -888,7 +1113,26 @@ export async function settlement(s, b) {
       certificate: String(b.certificate || ""),
       status: "POSTED",
     });
-  await s.set("bankReferences",ref.id,{journalId:entry.id,status:"POSTED"});
+  if (unapplied) {
+    const advance = await s.add("advances", {
+      kind: ar ? "AR_ADVANCE" : "AP_ADVANCE",
+      partyId: party.id,
+      date: b.date,
+      totalMinor: unapplied,
+      availableMinor: unapplied,
+      cashAccountId: cash.id,
+      controlAccountId: advanceControl,
+      status: "POSTED",
+      journalId: entry.id,
+      settlementId: result.id,
+      number: "UNAP-" + ref.documentNumber,
+    });
+    await s.set("settlements", result.id, { advanceId: advance.id });
+  }
+  await s.set("bankReferences", ref.id, {
+    journalId: entry.id,
+    status: "POSTED",
+  });
   await s.audit("SETTLEMENT_POSTED", result.id);
   return s.set("settlements", result.id, {
     journalId: entry.id,
@@ -897,6 +1141,18 @@ export async function settlement(s, b) {
 }
 export async function reverseSettlement(s, id, b) {
   const r = await s.get("settlements", id);
+  if (r.advanceId) {
+    const a = await s.get("advances", r.advanceId);
+    if (
+      a.availableMinor !== a.totalMinor ||
+      (await s.all("advanceUses", { advanceId: a.id })).length
+    )
+      fail(
+        "Receipt has subsequent advance applications/refunds; reverse those first",
+        409,
+      );
+    await s.set("advances", a.id, { status: "REVERSED", availableMinor: 0 });
+  }
   if (r.status === "REVERSED") return r;
   date(b.date);
   if (b.date < r.date) fail("Reversal cannot precede the transaction");
@@ -907,7 +1163,7 @@ export async function reverseSettlement(s, id, b) {
     )
   )
     fail("Unmatch the bank entry before reversing", 409);
-  await bankReference.assertJournalMutable(s,r.journalId);
+  await bankReference.assertJournalMutable(s, r.journalId);
   const original = await s.get("journals", r.journalId);
   const j = await journal(
     s,
@@ -1050,10 +1306,12 @@ export async function inventoryAdjustment(s, b) {
         [
           {
             accountId: item.inventoryAccountId,
+            subaccountId: item.subaccountId,
             [issue ? "creditMinor" : "debitMinor"]: cost,
           },
           {
             accountId: offset.id,
+            subaccountId: item.subaccountId,
             [issue ? "debitMinor" : "creditMinor"]: cost,
           },
         ],
@@ -1241,7 +1499,7 @@ export async function journalDraft(s, b) {
     cr += c;
   }
   if (dr !== cr) fail("Journal is not balanced");
-  const saved=await s.add("expenses", {
+  const saved = await s.add("expenses", {
     entityType: "JOURNAL",
     date: b.date,
     memo: text(b.memo, "Memo", 1000),
@@ -1249,9 +1507,19 @@ export async function journalDraft(s, b) {
     status: "DRAFT",
     editors: [s.userId],
   });
-  const refs=await bankReference.journalReferences(s,b.date,b.lines,"MANUAL_JOURNAL",saved.id);
-  if(refs.length)await s.set('expenses',saved.id,{...bankReference.referenceFields(refs[0]),bankReferenceIds:refs.map(r=>r.id)});
-  return s.get('expenses',saved.id);
+  const refs = await bankReference.journalReferences(
+    s,
+    b.date,
+    b.lines,
+    "MANUAL_JOURNAL",
+    saved.id,
+  );
+  if (refs.length)
+    await s.set("expenses", saved.id, {
+      ...bankReference.referenceFields(refs[0]),
+      bankReferenceIds: refs.map((r) => r.id),
+    });
+  return s.get("expenses", saved.id);
 }
 export async function postJournalDraft(s, id) {
   const r = await s.get("expenses", id);
@@ -1281,7 +1549,7 @@ export async function bankDraft(s, b) {
         "Use settlements for AR/AP; choose an expense, income or equity offset here",
       );
   }
-  const saved=await s.add("expenses", {
+  const saved = await s.add("expenses", {
     entityType: "BANK",
     date: b.date,
     bankAccountId: bank.id,
@@ -1301,12 +1569,56 @@ export async function bankDraft(s, b) {
     status: "DRAFT",
     editors: [s.userId],
   });
-  const sourceRate=await rate(s,bank.currencyCode,b.date);const sourceBase=convert(amountMinor,sourceRate.rate8);let postingLines=saved.lines.map(l=>({...l,...(l.debitMinor?{debitMinor:sourceBase}:{creditMinor:sourceBase})}));const bankAmounts={[bank.id]:amountMinor};
-  if(mode==='TRANSFER'){const other=await s.get('bankAccounts',b.toBankAccountId);const sameCurrency=(other.currencyCode||sourceRate.currencyCode)===(bank.currencyCode||sourceRate.currencyCode);const targetNative=sameCurrency?amountMinor:num(b.toAmountMinor,'Destination currency amount',1);const otherRate=await rate(s,other.currencyCode,b.date);const targetBase=convert(targetNative,otherRate.rate8);postingLines[1]={accountId:other.glAccountId,debitMinor:targetBase};bankAmounts[other.id]=targetNative;if(targetBase!==sourceBase){const gain=targetBase>sourceBase;const fx=await account(s,b.fxAccountId||bank.fxAccountId,gain?'INCOME':'EXPENSE');postingLines.push({accountId:fx.id,...(gain?{creditMinor:targetBase-sourceBase}:{debitMinor:sourceBase-targetBase})});}}
-  await s.set('expenses',saved.id,{lines:postingLines,bankAmounts});
-  const refs=await bankReference.journalReferences(s,b.date,postingLines,"BANK_TRANSACTION",saved.id);
-  if(refs.length)await s.set('expenses',saved.id,{...bankReference.referenceFields(refs[0]),bankReferenceIds:refs.map(r=>r.id)});
-  return s.get('expenses',saved.id);
+  const sourceRate = await rate(s, bank.currencyCode, b.date);
+  const sourceBase = convert(amountMinor, sourceRate.rate8);
+  let postingLines = saved.lines.map((l) => ({
+    ...l,
+    ...(l.debitMinor
+      ? { debitMinor: sourceBase }
+      : { creditMinor: sourceBase }),
+  }));
+  const bankAmounts = { [bank.id]: amountMinor };
+  if (mode === "TRANSFER") {
+    const other = await s.get("bankAccounts", b.toBankAccountId);
+    const sameCurrency =
+      (other.currencyCode || sourceRate.currencyCode) ===
+      (bank.currencyCode || sourceRate.currencyCode);
+    const targetNative = sameCurrency
+      ? amountMinor
+      : num(b.toAmountMinor, "Destination currency amount", 1);
+    const otherRate = await rate(s, other.currencyCode, b.date);
+    const targetBase = convert(targetNative, otherRate.rate8);
+    postingLines[1] = { accountId: other.glAccountId, debitMinor: targetBase };
+    bankAmounts[other.id] = targetNative;
+    if (targetBase !== sourceBase) {
+      const gain = targetBase > sourceBase;
+      const fx = await account(
+        s,
+        b.fxAccountId || bank.fxAccountId,
+        gain ? "INCOME" : "EXPENSE",
+      );
+      postingLines.push({
+        accountId: fx.id,
+        ...(gain
+          ? { creditMinor: targetBase - sourceBase }
+          : { debitMinor: sourceBase - targetBase }),
+      });
+    }
+  }
+  await s.set("expenses", saved.id, { lines: postingLines, bankAmounts });
+  const refs = await bankReference.journalReferences(
+    s,
+    b.date,
+    postingLines,
+    "BANK_TRANSACTION",
+    saved.id,
+  );
+  if (refs.length)
+    await s.set("expenses", saved.id, {
+      ...bankReference.referenceFields(refs[0]),
+      bankReferenceIds: refs.map((r) => r.id),
+    });
+  return s.get("expenses", saved.id);
 }
 export async function bankPost(s, id) {
   const r = await s.get("expenses", id);
@@ -1410,6 +1722,7 @@ export async function approvalRequest(s, b) {
   const type = text(b.entityType, "Entity type"),
     table = {
       DOCUMENT: "documents",
+      MEMO: "memos",
       ORDER: "orders",
       JOURNAL: "expenses",
       BANK: "expenses",
@@ -1654,7 +1967,8 @@ export async function pos(s, b) {
 export async function report(s, kind, asOf = today()) {
   date(asOf);
   const journals = (await s.all("journals")).filter((j) => j.entryDate <= asOf),
-    accounts = await s.all("accounts");
+    accounts = await s.all("accounts"),
+    subaccounts = await s.all("subaccounts");
   const balances = new Map(
     accounts.map((a) => [
       a.id,
@@ -1724,6 +2038,8 @@ export async function report(s, kind, asOf = today()) {
           memo: j.memo,
           code: balances.get(l.accountId).code,
           name: balances.get(l.accountId).name,
+          subaccount:
+            subaccounts.find((a) => a.id === l.subaccountId)?.code || "",
         })),
       ),
     };

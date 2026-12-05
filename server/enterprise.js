@@ -1,4 +1,4 @@
-import * as bankReference from './bank-reference.js';
+import * as bankReference from "./bank-reference.js";
 import { historicalAssets } from "./datasets.js";
 import { repairAction as repairOps } from "./operations.js";
 import {
@@ -114,7 +114,10 @@ export async function credit(s, b) {
       }
     }
     if (net + tax <= 0) fail("Credit amount rounds to zero");
-    entries.push(side(l.accountId, net, ar));
+    entries.push({
+      ...side(l.accountId, net, ar),
+      subaccountId: l.subaccountId,
+    });
     if (tax) entries.push(side(l.taxAccountId, tax, ar));
     let cost = 0;
     if (b.physicalReturn && l.itemId) {
@@ -177,6 +180,18 @@ export async function credit(s, b) {
     out.push({
       tags: raw.tags || [],
       lineIndex: i,
+      description: l.description,
+      unitPriceMinor: l.unitPriceMinor,
+      unitOfMeasure: l.unitOfMeasure,
+      subaccountId: l.subaccountId,
+      netCurrencyMinor:
+        l.netCurrencyMinor != null ? portion("netCurrencyMinor") : net,
+      taxCurrencyMinor:
+        l.taxCurrencyMinor != null ? portion("taxCurrencyMinor") : tax,
+      totalCurrencyMinor:
+        l.totalCurrencyMinor != null
+          ? portion("totalCurrencyMinor")
+          : net + tax,
       itemId: l.itemId,
       quantity4: q,
       netMinor: net,
@@ -279,6 +294,11 @@ export async function creditAction(s, id, action, b) {
   }
   if (action === "apply") {
     const inv = await s.get("documents", b.documentId);
+    if (inv.rate8 && inv.rate8 !== 100000000)
+      fail(
+        "Use a reviewed foreign-currency credit application; native credit wallets are not supported",
+        409,
+      );
     if (
       inv.kind !== (ar ? "AR_INVOICE" : "AP_BILL") ||
       inv.partyId !== party.id ||
@@ -346,11 +366,17 @@ export async function advanceAction(s, id, action, b) {
     ar = arKind(a.kind),
     p = await s.get(ar ? "customers" : "suppliers", a.partyId),
     value = num(b.amountMinor, "Amount", 1);
+  if (a.status !== "POSTED") fail("Advance is not available", 409);
   await after(b.date, a.date);
   if (value > a.availableMinor) fail("Insufficient unused advance");
   let entries, inv;
   if (action === "apply") {
     inv = await s.get("documents", b.documentId);
+    if (inv.rate8 && inv.rate8 !== 100000000)
+      fail(
+        "Use a reviewed foreign-currency advance allocation; native advance wallets are not supported",
+        409,
+      );
     if (
       inv.kind !== (ar ? "AR_INVOICE" : "AP_BILL") ||
       inv.partyId !== p.id ||
@@ -642,7 +668,8 @@ export async function checkout(s, b) {
         partyId: posted.partyId,
         date: b.date,
         cashAccountId: t.cashAccountId,
-        bankRef:t.bankRef||b.bankRef||b.reference,paymentMethod:t.paymentMethod||b.paymentMethod,
+        bankRef: t.bankRef || b.bankRef || b.reference,
+        paymentMethod: t.paymentMethod || b.paymentMethod,
         allocations: [{ documentId: posted.id, amountMinor: value }],
       }),
     );
@@ -971,8 +998,15 @@ export async function chequeAction(s, id, action, b) {
   await after(b.date, c.date);
   text(b.reason, "Reason");
   if (action === "clear" && c.status === "ISSUED") {
-    const canonicalMatch=(await s.all('bankMatches',{bankAccountId:c.bankAccountId})).some(m=>m.status==='ACTIVE'&&m.erpItems.some(i=>i.journalId===pay.journalId));
-    if (!canonicalMatch&&
+    const canonicalMatch = (
+      await s.all("bankMatches", { bankAccountId: c.bankAccountId })
+    ).some(
+      (m) =>
+        m.status === "ACTIVE" &&
+        m.erpItems.some((i) => i.journalId === pay.journalId),
+    );
+    if (
+      !canonicalMatch &&
       !(
         await s.all("bankLines", {
           bankAccountId: c.bankAccountId,
@@ -1023,10 +1057,13 @@ export async function bankImport(s, b) {
   await s.audit("STATEMENT_IMPORTED", rows[0].id);
   return { imported: rows.length, rows };
 }
-export async function autoMatch(s,b){const {MatchingEngine}=await import('./bank-recon.js');return MatchingEngine.run(s,Number(b.bankAccountId));}
+export async function autoMatch(s, b) {
+  const { MatchingEngine } = await import("./bank-recon.js");
+  return MatchingEngine.run(s, Number(b.bankAccountId));
+}
 export async function reverseJournal(s, id, b) {
   const j = await s.get("journals", id);
-  await bankReference.assertJournalMutable(s,id);
+  await bankReference.assertJournalMutable(s, id);
   if (j.sourceType !== "MANUAL_JOURNAL" || j.reversalJournalId)
     fail("Only unreversed manual journals use this action");
   await after(b.date, j.entryDate);
@@ -1325,7 +1362,7 @@ export async function valueAdjustment(s, b) {
 }
 export async function reverseBank(s, id, b) {
   const r = await s.get("expenses", id);
-  await bankReference.assertJournalMutable(s,r.journalId);
+  await bankReference.assertJournalMutable(s, r.journalId);
   if (r.entityType !== "BANK" || r.status !== "POSTED")
     fail("Only posted bank movements can be reversed");
   await after(b.date, r.date);
@@ -1464,11 +1501,24 @@ export async function foreignSettlement(s, b) {
     status: "POSTED",
     reference: String(b.reference || ""),
   });
-  const ref=await bankReference.captureReference(s,b,{sourceCollection:"settlements",sourceId:r.id,glAccountId:a.id,amountMinor:paid,nativeAmountMinor:foreign,direction:ar?"IN":"OUT",partyId:p.id,kind:b.kind,date:b.date});
-  await s.set("settlements",r.id,bankReference.referenceFields(ref));
+  const ref = await bankReference.captureReference(s, b, {
+    sourceCollection: "settlements",
+    sourceId: r.id,
+    glAccountId: a.id,
+    amountMinor: paid,
+    nativeAmountMinor: foreign,
+    direction: ar ? "IN" : "OUT",
+    partyId: p.id,
+    kind: b.kind,
+    date: b.date,
+  });
+  await s.set("settlements", r.id, bankReference.referenceFields(ref));
   const j = await d.journal(s, b.date, `FX ${b.kind}`, entries, b.kind, r.id);
-  await s.set("bankReferences",ref.id,{journalId:j.id,status:"POSTED"});
-  return s.set("settlements", r.id, { journalId: j.id, number: ref.documentNumber });
+  await s.set("bankReferences", ref.id, { journalId: j.id, status: "POSTED" });
+  return s.set("settlements", r.id, {
+    journalId: j.id,
+    number: ref.documentNumber,
+  });
 }
 export async function revalue(s, b) {
   date(b.date);
@@ -1820,4 +1870,9 @@ export async function posReturn(s, b) {
   await s.audit("POS_RETURNED", r.id);
   return r;
 }
-export async function bankCandidates(s,id){const {candidates}=await import('./bank-recon.js');const line=await s.get('bankLines',id),bank=await s.get('bankAccounts',line.bankAccountId);return {statementId:id,rows:await candidates(s,line,bank)};}
+export async function bankCandidates(s, id) {
+  const { candidates } = await import("./bank-recon.js");
+  const line = await s.get("bankLines", id),
+    bank = await s.get("bankAccounts", line.bankAccountId);
+  return { statementId: id, rows: await candidates(s, line, bank) };
+}
