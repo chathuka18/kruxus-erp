@@ -6,6 +6,9 @@ export type Field = {
   lookup?: string;
   required?: boolean;
   hint?: string;
+  valueKey?: string;
+  optionsFrom?: string;
+  feature?: string;
 };
 const f = (key: string, type = "text", extra: Partial<Field> = {}): Field => ({
   key,
@@ -74,7 +77,7 @@ export const schemas: Record<string, Field[]> = {
   warehouses: [...codeName, f("isActive", "checkbox")],
   taxRates: [
     ...codeName,
-    f("rateBasisPoints", "number", { required: true, hint: "1800 = 18%" }),
+    f("rateBasisPoints", "number", { required: true }),
     f("pricingMode", "select", {
       options: ["EXCLUSIVE", "INCLUSIVE"],
       required: true,
@@ -273,9 +276,7 @@ export const modules = [
   },
 ];
 export const title = (view: string) =>
-  view === "search"
-    ? "Search results"
-    : modules.flatMap((g) => g.items).find(([id]) => id === view)?.[1] || view;
+  modules.flatMap((g) => g.items).find(([id]) => id === view)?.[1] || view;
 schemas.recurring = [
   f("name", "text", { required: true }),
   f("date", "date", { required: true }),
@@ -693,7 +694,7 @@ actionSchemas["repairReservations/issue"] = [
 ];
 actionSchemas["repairs/return-part"] = [
   f("date", "date", { required: true }),
-  f("partIndex", "number", { required: true, hint: "First part line = 0." }),
+  f("partIndex", "number", { required: true }),
   f("quantity", "number", { required: true }),
   f("tags", "textarea"),
 ];
@@ -815,225 +816,250 @@ schemas["action:expenses/void"] = actionSchemas["expenses/void"];
 
 actionSchemas["bankLines/match"] = [
   f("journalId", "select", { lookup: "journals", required: true }),
-  f("lineIndex", "number", { required: true, hint: "First journal line = 0." }),
+  f("lineIndex", "number", { required: true }),
 ];
 schemas["action:bankLines/match"] = actionSchemas["bankLines/match"];
 
 schemas.budgets.push(f("costCenterId", "select", { lookup: "costCenters" }));
 
-modules
-  .find((g) => g.group === "Banking")!
-  .items.unshift(["bank-recon", "Bank reconciliation workspace"]);
-for (const kind of [
-  "settlements",
-  "foreign-settlement",
-  "bank",
-  "journal",
-  "advances",
-  "pos",
-  "posSales",
-  "paymentPlans",
-]) {
-  schemas[kind]?.push(
-    f("paymentMethod", "select", {
-      options: ["TRANSFER", "CHEQUE", "CARD", "CASH_DEPOSIT", "DIRECT_DEBIT"],
-    }),
-    f("bankRef", "text", {
-      title: "Bank Reference",
-      hint: "Required for incoming payments and bank journals. Outgoing AP transfers are generated on save.",
-    }),
-    f("payerPayeeReference", "text", { title: "Payer / payee reference" }),
-    f("chequeNumber", "text"),
-    f("draweeBankCode", "text"),
-    f("duplicateOverrideReason", "textarea", {
-      hint: "Supervisor only; explain a duplicate reference in at least 10 characters.",
-    }),
-  );
+modules.find(g=>g.group==='Banking')!.items.unshift(['bank-recon','Bank reconciliation workspace']);
+for(const kind of ['settlements','foreign-settlement','bank','journal','advances','pos','posSales','paymentPlans']){
+ schemas[kind]?.push(f('paymentMethod','select',{options:['TRANSFER','CHEQUE','CARD','CASH_DEPOSIT','DIRECT_DEBIT']}),f('bankRef','text',{title:'Bank Reference',hint:'Required for incoming payments and bank journals. Outgoing AP transfers are generated on save.'}),f('payerPayeeReference','text',{title:'Payer / payee reference'}),f('chequeNumber','text'),f('draweeBankCode','text'),f('duplicateOverrideReason','textarea',{hint:'Supervisor only; explain a duplicate reference in at least 10 characters.'}));
 }
-for (const kind of ["customers", "suppliers"])
-  schemas[kind].push(
-    f("mandateNumber", "text"),
-    f("bankPayerNames", "text", {
-      hint: "Separate payer aliases with semicolons.",
-    }),
-  );
+for(const kind of ['customers','suppliers'])schemas[kind].push(f('mandateNumber','text'),f('bankPayerNames','text',{hint:'Separate payer aliases with semicolons.'}));
 
-schemas.bank.push(
-  f("toAmountMinor", "money", {
-    title: "Destination currency amount",
-    hint: "Required for transfers between different bank currencies.",
-  }),
-  f("fxAccountId", "select", { lookup: "accounts" }),
-);
-for (const [key, fields] of Object.entries(actionSchemas))
-  if (!fields.some((f) => f.key === "bankRef")) {
-    fields.push(
-      f("bankRef", "text", { title: "Bank Reference" }),
-      f("paymentMethod", "select", {
-        options: ["TRANSFER", "CHEQUE", "CARD", "CASH_DEPOSIT", "DIRECT_DEBIT"],
-      }),
-    );
-    schemas["action:" + key] = fields;
-  }
+schemas.bank.push(f('toAmountMinor','money',{title:'Destination currency amount',hint:'Required for transfers between different bank currencies.'}),f('fxAccountId','select',{lookup:'accounts'}));
+for(const [key,fields] of Object.entries(actionSchemas))if(!fields.some(f=>f.key==='bankRef')){fields.push(f('bankRef','text',{title:'Bank Reference'}),f('paymentMethod','select',{options:['TRANSFER','CHEQUE','CARD','CASH_DEPOSIT','DIRECT_DEBIT']}));schemas['action:'+key]=fields;}
 
-schemas.suppliers.push(
-  f("bankAccountNumber", "text", { title: "Supplier bank account number" }),
-);
+schemas.suppliers.push(f('bankAccountNumber','text',{title:'Supplier bank account number'}));
 
-// Release 1.6: controlled masters and distinct AR/AP entry points.
-schemas.units = [
+// ---------------------------------------------------------------------------
+// Separate AR / AP screens, manufacturing and dispatch flow,
+// richer masters, and new finance screens. Virtual screens map onto a resource.
+// ---------------------------------------------------------------------------
+export type View = {
+  resource: string;
+  filter?: (r: any) => boolean;
+  defaults?: Record<string, any>;
+  workflow?: string;
+  custom?: string;
+};
+const uom = (key: string, extra: Partial<Field> = {}) =>
+  f(key, "select", { lookup: "unitsOfMeasure", valueKey: "code", ...extra });
+const currency = () =>
+  f("currencyCode", "select", { lookup: "currencies", valueKey: "code", title: "Currency" });
+schemas.items = [
   ...codeName,
-  f("dimension", "select", {
-    required: true,
-    options: ["QUANTITY", "WEIGHT", "VOLUME", "LENGTH", "PACKAGING"],
-  }),
+  f("itemType", "select", { options: ["STOCK", "SERVICE"], required: true }),
+  f("itemClass", "select", { options: ["RAW_MATERIAL", "PACKING", "FINISHED_GOOD", "TRADING", "CONSUMABLE", "SERVICE"], required: true, title: "Item class" }),
+  f("category", "text", { title: "Product category" }),
+  f("description", "textarea"),
+  uom("unitOfMeasure", { required: true, title: "Stock unit (UOM)" }),
+  uom("purchaseUom", { title: "Purchase unit" }),
+  f("packWeight", "number", { title: "Net weight per unit" }),
+  uom("packWeightUom", { title: "Weight unit" }),
+  f("costingMethod", "select", { options: ["WAC", "FIFO"], required: true }),
+  f("trackingMode", "select", { options: ["NONE", "LOT", "SERIAL"], title: "Batch / lot tracking" }),
+  f("shelfLifeDays", "number", { title: "Shelf life (days)" }),
+  f("expiryRequired", "checkbox"),
+  f("highValue", "checkbox", { title: "High-value / restricted item" }),
+  f("salesPriceMinor", "money", { title: "Default sales price" }),
+  f("purchasePriceMinor", "money", { title: "Standard purchase price" }),
+  f("reorderLevel", "number"),
+  f("defaultWarehouseId", "select", { lookup: "warehouses", title: "Default store" }),
+  f("preferredSupplierId", "select", { lookup: "suppliers", title: "Preferred supplier" }),
+  f("barcode"),
+  f("brand"),
+  f("taxRateId", "select", { lookup: "taxRates", title: "Tax rate" }),
+  acct("inventoryAccountId"),
+  acct("cogsAccountId"),
+  acct("salesAccountId"),
+  acct("expenseAccountId"),
   f("isActive", "checkbox"),
 ];
-schemas.subaccounts = [...codeName, f("isActive", "checkbox")];
-schemas.items.push(
-  f("subaccountId", "select", {
-    lookup: "subaccounts",
-    title: "Default GL subaccount",
-  }),
+for (const k of ["inventoryAccountId", "cogsAccountId", "salesAccountId", "expenseAccountId"])
+  schemas.items.find((x) => x.key === k)!.required = false;
+schemas.customers.splice(2, 0,
+  f("category", "select", { optionsFrom: "customerCategories", title: "Customer category" }),
+  f("priceCategory", "select", { optionsFrom: "priceCategories", title: "Price category" }),
+  f("salesRep", "text", { title: "Sales rep" }),
+  f("contactPerson"),
+  currency(),
 );
-const unitField = schemas.items.find((x) => x.key === "unitOfMeasure")!;
-Object.assign(unitField, {
-  type: "select",
-  required: true,
-  options: ["UNIT", "KG", "G", "L", "ML", "M", "BOX", "PACK"],
-});
-schemas.memos = [
-  f("kind", "select", {
-    required: true,
-    options: [
-      "AR_CREDIT_MEMO",
-      "AR_DEBIT_MEMO",
-      "AP_DEBIT_MEMO",
-      "AP_CREDIT_MEMO",
-    ],
-  }),
-  f("partyId", "select", { required: true }),
-  f("documentId", "select", {
-    lookup: "documents",
-    title: "Original invoice / bill",
-  }),
+schemas.customers.find((x) => x.key === "termsDays")!.title = "Credit days";
+schemas.customers.find((x) => x.key === "controlAccountId")!.required = false;
+schemas.suppliers.splice(2, 0,
+  f("itemsSupplied", "text", { title: "Items supplied" }),
+  f("contactPerson"),
+  currency(),
+  f("bankName"),
+  f("bankBranch"),
+);
+schemas.suppliers.find((x) => x.key === "termsDays")!.title = "Payment terms (days)";
+schemas.suppliers.find((x) => x.key === "controlAccountId")!.required = false;
+schemas.accounts.splice(4, 0,
+  f("parentId", "select", { lookup: "accounts", title: "Parent account (sub-account of)" }),
+  f("reportGroup", "select", { title: "Statement line", options: ["", "CASH", "RECEIVABLES", "INVENTORY", "OTHER_CURRENT_ASSET", "NON_CURRENT_ASSET", "CURRENT_LIABILITY", "NON_CURRENT_LIABILITY", "EQUITY", "REVENUE", "OTHER_INCOME", "COST_OF_SALES", "SELLING_EXPENSE", "ADMIN_EXPENSE", "FINANCE_COST", "INCOME_TAX"] }),
+  f("description", "textarea"),
+);
+schemas.warehouses = [...codeName, f("storeType", "select", { options: ["GENERAL", "RAW_MATERIAL", "PRODUCTION", "FINISHED_GOODS", "HIGH_VALUE"], title: "Store type" }), f("isActive", "checkbox")];
+schemas.unitsOfMeasure = [...codeName, f("uomType", "select", { options: ["WEIGHT", "COUNT", "VOLUME", "LENGTH"], required: true, title: "Measure type" }), f("factor", "number", { title: "Factor to base (KG = 1, G = 0.001)" }), f("decimals", "number"), f("isActive", "checkbox")];
+schemas.currencies = [...codeName, f("symbol"), f("isActive", "checkbox")];
+schemas.priceLists = [
+  f("itemId", "select", { lookup: "items", required: true }),
+  f("priceCategory", "select", { optionsFrom: "priceCategories", required: true }),
+  f("unitPriceMinor", "money", { required: true, title: "Price per unit" }),
+  f("effectiveFrom", "date", { required: true }),
+  f("notes", "textarea"),
+];
+const docFields = (ar: boolean) => [
+  f("docType", "select", { options: ar ? ["INVOICE", "DEBIT_MEMO"] : ["BILL", "CREDIT_ADJ"], required: true, title: "Type", hint: ar ? "Debit memo adds a charge to a customer." : "Credit adjustment increases what is owed to a supplier." }),
+  f("partyId", "select", { required: true, title: ar ? "Customer" : "Supplier" }),
   f("date", "date", { required: true }),
   f("dueDate", "date", { required: true }),
-  f("warehouseId", "select", { lookup: "warehouses", required: true }),
-  f("currencyCode", "select", {
-    options: ["LKR", "USD", "EUR", "GBP", "AUD", "INR"],
-  }),
-  f("reason", "textarea", { required: true }),
-  f("physicalReturn", "checkbox"),
+  currency(),
+  f("warehouseId", "select", { lookup: "warehouses", required: true, title: "Store" }),
+  f("externalRef", "text", { title: ar ? "Customer PO / reference" : "Supplier invoice number" }),
+  ...(ar ? [f("supplyDate", "date", { title: "Date of supply" }), f("paymentMode", "select", { title: "Mode of payment", options: ["", "CASH", "CREDIT", "CHEQUE", "BANK_TRANSFER", "CARD"] }), f("placeOfSupply", "text", { title: "Place of supply" })] : []),
+  f("originalDocumentId", "select", { lookup: "documents", title: ar ? "Related invoice (memos)" : "Related bill (adjustments)" }),
+  f("notes", "textarea"),
 ];
-schemas.settlements.push(
-  f("amountMinor", "money", {
-    title: "Receipt / payment total",
-    hint: "Leave blank to use the allocation total. Excess is saved as an unapplied prepayment for later allocation.",
-  }),
-);
-for (const fields of Object.values(schemas))
-  for (const field of fields)
-    if (["currencyCode", "baseCurrency"].includes(field.key)) {
-      field.type = "select";
-      field.options = [
-        "LKR",
-        "USD",
-        "EUR",
-        "GBP",
-        "AUD",
-        "INR",
-        "NZD",
-        "CAD",
-        "SGD",
-        "AED",
-      ];
-    }
-modules
-  .find((g) => g.group === "Inventory")!
-  .items.push(["units", "Units of measure"]);
-modules
-  .find((g) => g.group === "Finance")!
-  .items.push(["subaccounts", "GL subaccounts"]);
-modules.find((g) => g.group === "Overview")!.items = modules
-  .find((g) => g.group === "Overview")!
-  .items.filter((x) => x[0] !== "search");
-modules.push(
-  {
-    group: "Receivables",
-    items: [
-      ["ar-documents", "Invoices (AR)"],
-      ["ar-payments", "Receipts (AR)"],
-      ["ar-cash-sale", "Cash sales (AR)"],
-      ["ar-credit-memos", "Credit memos (AR)"],
-      ["ar-debit-memos", "Debit memos (AR)"],
-      ["ar-credits", "Credit applications (AR)"],
-      ["ar-advances", "Prepayments (AR)"],
-      ["ar-reports", "Receivables reports"],
-    ],
-  },
-  {
-    group: "Payables",
-    items: [
-      ["ap-documents", "Bills (AP)"],
-      ["ap-payments", "Payments (AP)"],
-      ["ap-credit-memos", "Credit memos (AP)"],
-      ["ap-debit-memos", "Debit memos (AP)"],
-      ["ap-credits", "Debit applications (AP)"],
-      ["ap-advances", "Prepayments (AP)"],
-      ["ap-reports", "Payables reports"],
-    ],
-  },
-);
+schemas["ar-invoices"] = docFields(true);
+schemas["ap-bills"] = docFields(false);
+schemas["ar-cash-sales"] = [
+  f("partyId", "select", { lookup: "customers", required: true, title: "Customer" }),
+  f("date", "date", { required: true }),
+  f("warehouseId", "select", { lookup: "warehouses", required: true, title: "Store" }),
+  acct("cashAccountId"),
+  f("paymentMethod", "select", { options: ["CASH", "CARD", "TRANSFER", "CHEQUE"] }),
+  f("bankRef", "text", { title: "Card / transfer reference" }),
+];
+schemas["ar-prepayments"] = schemas.advances.filter((x) => x.key !== "kind");
+schemas["ap-prepayments"] = schemas.advances.filter((x) => x.key !== "kind");
+schemas["ar-credits"] = [...schemas.credits, f("writeOff", "checkbox", { title: "Damaged – write off returned goods" })];
+schemas["ap-debits"] = schemas.credits;
+schemas["purchase-orders"] = schemas.orders.filter((x) => x.key !== "kind").concat(f("expectedDate", "date", { title: "Expected delivery" }));
+schemas["sales-orders"] = schemas.orders;
+schemas.grn = schemas.fulfillments.map((x) => (x.key === "externalRef" ? { ...x, title: "Supplier delivery note" } : x.key === "warehouseId" ? { ...x, title: "Receiving store" } : x));
+schemas.requisitions = [f("name", "text", { required: true, title: "Requisition title" }), f("date", "date", { required: true }), f("neededDate", "date", { title: "Needed by" }), f("reason", "textarea", { required: true })];
+actionSchemas["orders/short-close"] = [f("date", "date", { required: true }), f("reason", "textarea", { required: true, title: "Short-close reason" })];
+schemas["action:orders/short-close"] = actionSchemas["orders/short-close"];
+for (const k of ["credits/apply", "advances/apply"]) schemas["action:" + k] = actionSchemas[k] = actionSchemas[k].filter((x) => !["bankRef", "paymentMethod"].includes(x.key));
+schemas.settlements = schemas.settlements.filter((x) => !["bankRef", "chequeNumber", "draweeBankCode", "duplicateOverrideReason", "payerPayeeReference"].includes(x.key));
 
-schemas.accounts.push(
-  f("financialCategory", "select", {
-    options: [
-      "REVENUE",
-      "COST_OF_SALES",
-      "OPERATING_EXPENSE",
-      "OTHER_INCOME",
-      "OTHER_EXPENSE",
-    ],
-  }),
-);
-schemas.approvalPolicies
-  .find((x) => x.key === "entityType")!
-  .options!.push("MEMO");
-for (const g of modules)
-  if (!["Receivables", "Payables"].includes(g.group))
-    g.items = g.items.filter(
-      ([id]) =>
-        !["documents", "settlements", "credits", "advances"].includes(id),
-    );
-
-for (const side of ["ar", "ap"])
-  modules
-    .find((g) => g.group === (side === "ar" ? "Receivables" : "Payables"))!
-    .items.push([
-      side + "-foreign-payments",
-      side === "ar" ? "Foreign receipts (AR)" : "Foreign payments (AP)",
-    ]);
-modules.push({
-  group: "Workspace reports",
+export const views: Record<string, View> = {
+  "ar-invoices": { resource: "documents", filter: (r) => r.kind === "AR_INVOICE" && r.docType !== "CASH_SALE", defaults: { kind: "AR_INVOICE", docType: "INVOICE" } },
+  "ar-cash-sales": { resource: "documents", filter: (r) => r.kind === "AR_INVOICE" && r.docType === "CASH_SALE", workflow: "cash-sale", defaults: { kind: "AR_INVOICE", paymentMethod: "CASH" } },
+  "ar-receipts": { resource: "settlements", filter: (r) => r.kind === "AR_RECEIPT", custom: "settlement", defaults: { kind: "AR_RECEIPT" } },
+  "ar-credits": { resource: "credits", filter: (r) => r.kind === "AR_CREDIT", defaults: { kind: "AR_INVOICE" } },
+  "ar-prepayments": { resource: "advances", filter: (r) => r.kind === "AR_ADVANCE", defaults: { kind: "AR_ADVANCE" } },
+  "ar-apply": { resource: "applications", filter: (r) => r.kind === "AR_APPLICATION", custom: "apply", defaults: { kind: "AR" } },
+  "ap-bills": { resource: "documents", filter: (r) => r.kind === "AP_BILL", defaults: { kind: "AP_BILL", docType: "BILL" } },
+  "ap-payments": { resource: "settlements", filter: (r) => r.kind === "AP_PAYMENT", custom: "settlement", defaults: { kind: "AP_PAYMENT" } },
+  "ap-debits": { resource: "credits", filter: (r) => r.kind === "AP_CREDIT", defaults: { kind: "AP_BILL" } },
+  "ap-prepayments": { resource: "advances", filter: (r) => r.kind === "AP_ADVANCE", defaults: { kind: "AP_ADVANCE" } },
+  "ap-apply": { resource: "applications", filter: (r) => r.kind === "AP_APPLICATION", custom: "apply", defaults: { kind: "AP" } },
+  "purchase-orders": { resource: "orders", filter: (r) => r.kind === "PURCHASE", defaults: { kind: "PURCHASE" } },
+  "sales-orders": { resource: "orders", filter: (r) => r.kind !== "PURCHASE", defaults: { kind: "SALES" } },
+  grn: { resource: "fulfillments", filter: (r) => r.kind === "AP_RECEIPT", defaults: { kind: "PURCHASE" } },
+  "bill-from-grn": { resource: "fulfillments", filter: (r) => r.kind === "AP_RECEIPT" && r.billingStatus === "UNBILLED", custom: "bill-from-grn" },
+  productionBatches: { resource: "productionBatches", custom: "batch" },
+  dispatches: { resource: "dispatches", custom: "dispatch" },
+};
+modules.unshift({
+  group: "Business processes",
   items: [
-    ["inventory-reports", "Inventory reports"],
-    ["finance-reports", "Financial statements"],
-    ["banking-reports", "Banking reports"],
-    ["tax-reports", "Tax reports"],
-    ["sales-reports", "Sales reports"],
-    ["purchasing-reports", "Purchasing reports"],
-    ["pos-reports", "Point of sale reports"],
+    ["ar-invoices", "Invoices (AR)"],
+    ["ar-cash-sales", "Cash sales (AR)"],
+    ["ar-receipts", "Receipts (AR)"],
+    ["ar-credits", "Credit memos (AR)"],
+    ["ar-prepayments", "Customer prepayments (AR)"],
+    ["ar-apply", "Apply credits & prepayments (AR)"],
+    ["ap-bills", "Bills (AP)"],
+    ["bill-from-grn", "Bill from GRN (AP)"],
+    ["ap-payments", "Payments (AP)"],
+    ["ap-debits", "Debit memos (AP)"],
+    ["ap-prepayments", "Supplier prepayments (AP)"],
+    ["ap-apply", "Apply debits & prepayments (AP)"],
+    ["purchase-orders", "Purchase orders"],
+    ["grn", "Goods receipts (GRN)"],
+    ["sales-orders", "Sales orders"],
+    ["dispatches", "Goods issue notes (GIN)"],
+    ["productionBatches", "Production batches"],
+    ["priceLists", "Price lists"],
+    ["unitsOfMeasure", "Units of measure"],
+    ["currencies", "Currencies"],
+    ["statements", "Financial statements"],
+    ["erp-reports", "Business reports"],
+    ["stock-dashboard", "Stock dashboard"],
+    ["month-end", "Month-end close"],
+    ["control-settings", "Control settings"],
   ],
 });
-for (const g of modules)
-  if (!["Receivables", "Payables"].includes(g.group))
-    g.items = g.items.filter(([id]) => id !== "foreign-settlement");
+// Old combined screens stay reachable but are retitled so AR and AP never mix.
+const retitle: Record<string, string> = { dashboard: "Management dashboard", documents: "All AR/AP documents (legacy)", settlements: "All receipts/payments (legacy)", credits: "All credit/debit memos (legacy)", advances: "All prepayments (legacy)", fulfillments: "Deliveries and goods receipts", orders: "All orders (legacy)", search: "Search results", items: "Items", stocks: "Stock balances", reports: "Quick reports" };
+for (const g of modules) for (const it of g.items) if (retitle[it[0]]) it[1] = retitle[it[0]];
 
-schemas.memos.push(
-  f("gainLossAccountId", "select", {
-    lookup: "accounts",
-    title: "FX gain / loss account",
-    hint: "Required when a credit adjusts a revalued foreign-currency document.",
-  }),
-);
+for (const k of ["documents", "orders", "foreign-settlement"])
+  schemas[k] = schemas[k].map((x) => (x.key === "currencyCode" ? currency() : x));
+for (const [k, t] of [["inventoryAccountId", "Inventory GL account"], ["cogsAccountId", "Cost of sales GL account"], ["salesAccountId", "Sales GL account"], ["expenseAccountId", "Expense GL account"]] as const) {
+  const fld = schemas.items.find((x) => x.key === k)!;
+  fld.title = t;
+}
+for (const k of ["customers", "suppliers"]) { const fld = schemas[k].find((x) => x.key === "controlAccountId"); if (fld) { fld.title = k === "customers" ? "AR control account" : "AP control account"; fld.hint = "Blank = standard control account."; } }
+
+schemas.taxRates?.forEach((x) => { if (x.key === "rateBasisPoints") x.title = "Rate (basis points, 1800 = 18%)"; });
+views.boms = { resource: "boms", custom: "bom" };
+modules[0].items.push(["sequences", "Sequence numbering"], ["bank-rec", "Bank reconciliation"], ["boms", "Bills of materials"]);
+for (const g of modules) for (const it of g.items) {
+  if (it[0] === "productionBatches") it[1] = "Production orders";
+  if (it[0] === "bank-recon") it[1] = "Bank statement matching (advanced)";
+  if (it[0] === "erp-reports") it[1] = "Business reports";
+}
+schemas["sales-orders"] = [
+  f("kind", "select", { options: ["SALES", "QUOTE"], required: true, title: "Type" }),
+  f("partyId", "select", { required: true, title: "Customer" }),
+  f("date", "date", { required: true }),
+  f("expectedDate", "date", { title: "Delivery date" }),
+  currency(),
+  f("warehouseId", "select", { lookup: "warehouses", title: "Store" }),
+  f("externalRef", "text", { title: "Customer PO" }),
+  f("notes", "textarea"),
+];
+schemas["purchase-orders"] = [
+  f("partyId", "select", { required: true, title: "Supplier" }),
+  f("date", "date", { required: true }),
+  f("expectedDate", "date", { title: "Expected delivery" }),
+  currency(),
+  f("warehouseId", "select", { lookup: "warehouses", title: "Receiving store" }),
+  f("externalRef", "text", { title: "Supplier quotation" }),
+  f("notes", "textarea"),
+];
+
+// ---------------- Projects & job costing (1.8) ----------------
+// Job fields appear on source documents only while the Projects module is active.
+const JOB_CATEGORIES = ["", "LABOUR", "MATERIALS", "TRANSPORT", "SUBCONTRACT", "ACCOMMODATION", "EQUIPMENT", "ADMIN", "OVERHEADS", "OTHER"];
+const jobField = () => f("jobId", "select", { lookup: "jobRefs", title: "Project / job", feature: "enableProjects" });
+const costCat = () => f("costCategory", "select", { options: JOB_CATEGORIES, title: "Job cost category", feature: "enableProjects" });
+for (const k of ["ar-invoices", "ar-cash-sales", "sales-orders", "ar-prepayments", "journal"]) schemas[k] = [...(schemas[k] || []), jobField()];
+for (const k of ["ap-bills", "purchase-orders", "requisitions", "bank", "ap-prepayments"]) schemas[k] = [...(schemas[k] || []), jobField(), costCat()];
+schemas["ap-bills"].push(f("orderId", "select", { lookup: "orders", title: "Purchase order (relieves job commitment)", feature: "enableProjects" }));
+schemas.resources = [...codeName, f("resourceType", "select", { options: ["EMPLOYEE", "EQUIPMENT", "VEHICLE", "SUBCONTRACTOR"], required: true, title: "Type" }), f("costRateMinor", "money", { title: "Cost rate per hour" }), f("billRateMinor", "money", { title: "Billing rate per hour" }), f("department"), f("email", "email"), f("phone"), f("isActive", "checkbox")];
+schemas.jobCostCategories = [...codeName, f("accountId", "select", { lookup: "accounts", required: true, title: "Expense GL account" }), f("kind", "select", { options: ["DIRECT", "OVERHEAD"], required: true, title: "Cost type" }), f("isActive", "checkbox")];
+for (const k of ["jobs", "ious", "timesheets", "jobIssues", "jobAllocations", "jobBudgets"]) views[k] = { resource: k, custom: "project-" + k };
+modules.push({
+  group: "Projects",
+  items: [
+    ["project-dashboard", "Project dashboards"],
+    ["jobs", "Jobs"],
+    ["jobBudgets", "Job budgets"],
+    ["ious", "Employee IOUs"],
+    ["timesheets", "Timesheets"],
+    ["jobIssues", "Job material issues"],
+    ["jobAllocations", "Job cost allocations"],
+    ["resources", "Resources"],
+    ["jobCostCategories", "Job cost categories"],
+    ["project-reports", "Project reports"],
+    ["access-guide", "Team access guide"],
+  ],
+});

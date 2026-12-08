@@ -73,15 +73,22 @@ export async function captureReference(s, body, meta) {
       );
     return existing;
   }
-  const method = String(
-    body.paymentMethod || body.payment_method || "TRANSFER",
+  let method = String(
+    body.paymentMethod || body.payment_method || (bank ? "TRANSFER" : "CASH"),
   ).toUpperCase();
   if (
-    !["TRANSFER", "CHEQUE", "CARD", "CASH_DEPOSIT", "DIRECT_DEBIT"].includes(
+    !["TRANSFER", "CHEQUE", "CARD", "CASH_DEPOSIT", "DIRECT_DEBIT", "CASH"].includes(
       method,
     )
   )
     fail("Choose a valid payment method");
+  // Cash on hand (a cash GL that is not a registered bank account) needs no bank
+  // reference: the document number becomes the reference.
+  if (!bank && !String(body.bankRef ?? body.bank_ref ?? body.reference ?? "").trim() && ["CASH", "TRANSFER", "CARD", "CASH_DEPOSIT"].includes(method)) {
+    body = { ...body, bankRef: meta.documentNumber || `${direction === "OUT" ? "PAY" : "RCPT"}-${String(sourceId).padStart(6, "0")}` };
+    if (method === "CASH") method = "CASH_DEPOSIT";
+  }
+  if (method === "CASH") method = "CASH_DEPOSIT";
   const number =
     meta.documentNumber ||
     `${direction === "OUT" ? "PAY" : "RCPT"}-${when.slice(0, 4)}-${String(sourceId).padStart(6, "0")}`;

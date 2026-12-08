@@ -1,30 +1,21 @@
 {
-  "release": "1.6.0",
-  "buildDate": "2026-12-05",
-  "runtime": "Node.js 22.23.5",
+  "buildDate": "2026-12-02",
+  "frontendBuild": "passed",
+  "runtime": "Node.js 24.22.3",
   "deploymentTarget": "Node.js 22.x",
-  "frontendBuild": "passed TypeScript and Vite under Node 22",
-  "totalAutomatedTests": 125,
   "realMongoDBIntegration": {
     "status": "passed",
-    "tests": 109,
     "version": "7.0.24",
     "replicaSet": true,
+    "tests": 83,
     "failures": 0,
-    "skipped": 0
+    "note": "--nounixsocket avoids the workspace socket restriction; MongoDB 8 startup failed in this environment"
   },
-  "pureGridQueryTests": {
-    "tests": 16,
-    "failures": 0
-  },
-  "testDurationMilliseconds": 54894.087747,
-  "bank500LineMilliseconds": 6471,
-  "browserDatabase": "Explicit test model with real HTTP Express API and production React build",
-  "browserCheckpoints": 40,
+  "browserDatabase": "explicit test double",
+  "browserCheckpoints": 30,
   "browserErrors": [],
   "browserActions": [
     "Login and workspace load",
-    "HTTP-only browser session without a JWT in local storage",
     "Orange business header, release marker and working help",
     "Workspace panels, screen filtering, favorites and keyboard close",
     "Column filter narrows customer records",
@@ -52,30 +43,34 @@
     "Compact icon toolbar, bottom record count and selected-row styling",
     "Bank preview, import, exact reference matching and two-panel workspace",
     "Bank submission, self-approval prevention and PDF export",
-    "AR debit memo draft and posting create an outstanding linked charge",
-    "Unapplied receipt is later allocated from receipt screen with remaining balance",
-    "Separate AP bill/payment screens default LKR and generate transfer references",
-    "AP debit adjustment posts from original bill lines",
-    "AR cash sale posts invoice and fully allocated receipt atomically",
-    "Structured P&L statement and PDF export",
-    "Column-local filter popover preserves visible grid",
-    "Defined weight UOM, GL subaccount and complete item creation forms",
-    "Workspace report catalogs show related inventory and AP reports only",
     "Mobile navigation",
     "Mobile workspace panel navigation"
   ],
-  "browserSecurityPolicy": "CSP enabled; HTTP-only SameSite session verified",
+  "liveAtlasDeployment": "not performed",
+  "liveVercelDeployment": "not performed",
+  "existingMySQL": "not accessed or modified",
+  "coverageDocument": "docs/COVERAGE.md",
   "productionDependencyAudit": {
     "knownAdvisories": 0,
     "scope": "production dependencies only"
   },
-  "migration": "Schema 5 executed twice against disposable real replica set; financial/user-credential digests unchanged",
-  "liveAtlasDeployment": "not accessed",
-  "liveVercelDeployment": "not accessed",
-  "customerDatabase": "not accessed or modified",
-  "CI": "workflow supplied, not executed in user account",
-  "coverageDocuments": [
-    "docs/REQUEST-COVERAGE-1.6.md",
-    "docs/PRODUCTION-READINESS.md"
-  ]
+  "release": "1.5.0",
+  "pureGridQueryTests": {
+    "tests": 16,
+    "failures": 0
+  },
+  "totalAutomatedTests": 99,
+  "visualChecks": [
+    "Orange header color and 76px desktop height",
+    "Workspace panel starts below header",
+    "Visible KRUXUS 1.5.0 marker",
+    "Tooltip-labelled icon actions",
+    "Selected row highlight",
+    "Desktop/mobile visual inspection",
+    "Brand and header aligned at desktop y=0, height=76",
+    "Two-panel bank workspace, audit tab and matching controls"
+  ],
+  "totalTests": 99,
+  "pureTests": 16,
+  "bank500LineMilliseconds": 7702
 }

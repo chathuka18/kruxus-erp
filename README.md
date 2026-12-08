@@ -1,6 +1,10 @@
 # KRUXUS — MERN source project
 
-**Current release: 1.6.0.** Separate AR/AP workspaces, memos, receipts/prepayments, improved master loading, column filtering, UOM/subaccounts and structured P&L. Existing MERN users: read [docs/UPDATE-1.6-GUIDE.md](docs/UPDATE-1.6-GUIDE.md) first. Keep your existing `.env` and database; do not repeat setup/bootstrap. Review [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) before a client cutover.
+**Current release: 1.8.0.** Projects & Job Financial Management (admin-activated): jobs and sub-jobs, versioned budgets with control, commitments, IOUs, timesheets, material issues, overhead allocation, milestone billing, live job P&L with ETC/EAC, closure checklist, PM/Finance/Management dashboards, 14 project reports, and a team access guide. Read [docs/RELEASE-1.8.md](docs/RELEASE-1.8.md). Earlier: [1.7](docs/RELEASE-1.7.md) — sequence numbering, IRD tax invoices, document screens, SO → invoice, simple bank reconciliation, business profiles.
+
+**Release 1.6.0:** Full AR/AP separation, Lakrasa procure-make-sell flow (PR → PO → GRN → bill, production batches, invoice → GIN), standard financial statements, dashboards, single top search, segment hubs and Acumatica-style filters. Read [docs/RELEASE-1.6.md](docs/RELEASE-1.6.md) first and run `npm run migrate` on your existing database.
+
+**Release 1.5.0:** Four-phase bank reconciliation update. Read [docs/BANK-RECONCILIATION-GUIDE.md](docs/BANK-RECONCILIATION-GUIDE.md) and [docs/BANK-SPEC-COVERAGE.md](docs/BANK-SPEC-COVERAGE.md). Keep your existing MERN .env and database; do not repeat setup or bootstrap. The orange workspace UI is retained.
 
 
 **Release 1.3.0:** categorized workspaces and universal-search improvements. Read [docs/WORKSPACES-AND-SEARCH.md](docs/WORKSPACES-AND-SEARCH.md) for navigation and a data-preserving upgrade.
@@ -37,7 +41,7 @@ In a second Terminal in the same folder:
 npm run frontend
 ```
 
-Open **http://localhost:5173** and use the email/password printed by setup. Keep both Terminals open. Alternatively, after setup/bootstrap use `npm run build` followed by `npm run preview` and open **http://localhost:8080** for the built frontend and backend together.
+Open **http://localhost:5173** and use the email/password printed by setup. Keep both Terminals open. Alternatively, after setup/bootstrap use `npm run build` followed by `npm start` and open **http://localhost:8080** for the built frontend and backend together.
 
 ## Modules
 

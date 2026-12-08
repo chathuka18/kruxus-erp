@@ -123,12 +123,7 @@ export class Store {
     return this.get(name, id);
   }
   async audit(action, entityId, details = {}) {
-    return this.add("audit", {
-      action,
-      entityId,
-      userId: this.userId,
-      ...details,
-    });
+    return this.add("audit", { action, entityId, userId: this.userId, ...details });
   }
 }
 export async function transaction(companyId, userId, work) {
@@ -161,42 +156,13 @@ export async function transaction(companyId, userId, work) {
   }
 }
 export async function indexes(db) {
-  await db
-    .collection("bankReferences")
-    .createIndex(
-      { companyId: 1, sourceCollection: 1, sourceId: 1, glAccountId: 1 },
-      { unique: true },
-    );
-  await db
-    .collection("bankReferences")
-    .createIndex({ companyId: 1, journalId: 1, glAccountId: 1 });
-  await db
-    .collection("bankReferences")
-    .createIndex({
-      companyId: 1,
-      glAccountId: 1,
-      bank_ref_norm: 1,
-      amountMinor: 1,
-      date: 1,
-    });
-  await db
-    .collection("bankLines")
-    .createIndex({ companyId: 1, bankAccountId: 1, status: 1, date: 1 });
-  await db
-    .collection("bankLines")
-    .createIndex(
-      { companyId: 1, bankAccountId: 1, line_hash: 1 },
-      {
-        unique: true,
-        partialFilterExpression: { line_hash: { $type: "string" } },
-      },
-    );
-  await db
-    .collection("bankMatches")
-    .createIndex({ companyId: 1, bankAccountId: 1, status: 1 });
-  await db
-    .collection("bankReconSessions")
-    .createIndex({ companyId: 1, bankAccountId: 1, status: 1, periodTo: 1 });
+  await db.collection('bankReferences').createIndex({companyId:1,sourceCollection:1,sourceId:1,glAccountId:1},{unique:true});
+  await db.collection('bankReferences').createIndex({companyId:1,journalId:1,glAccountId:1});
+  await db.collection('bankReferences').createIndex({companyId:1,glAccountId:1,bank_ref_norm:1,amountMinor:1,date:1});
+  await db.collection('bankLines').createIndex({companyId:1,bankAccountId:1,status:1,date:1});
+  await db.collection('bankLines').createIndex({companyId:1,bankAccountId:1,line_hash:1},{unique:true,partialFilterExpression:{line_hash:{$type:'string'}}});
+  await db.collection('bankMatches').createIndex({companyId:1,bankAccountId:1,status:1});
+  await db.collection('bankReconSessions').createIndex({companyId:1,bankAccountId:1,status:1,periodTo:1});
 
   for (const name of [
     "accounts",
@@ -214,23 +180,13 @@ export async function indexes(db) {
     "stockMoves",
     "orders",
     "fulfillments",
-    "bankAccounts",
-    "bankReferences",
-    "bankStatementImports",
-    "bankMatches",
-    "bankMatchRules",
-    "bankReconSessions",
-    "bankNotifications",
+    "bankAccounts", "bankReferences", "bankStatementImports", "bankMatches", "bankMatchRules", "bankReconSessions", "bankNotifications",
     "bankLines",
     "bankReconciliations",
     "assets",
     "assetCategories",
     "approvals",
     "approvalPolicies",
-    "units",
-    "subaccounts",
-    "memos",
-    "numberSeries",
     "expenses",
     "recurring",
     "deferrals",
@@ -239,8 +195,7 @@ export async function indexes(db) {
     "supplierQuotes",
     "counts",
     "audit",
-    "gridViews",
-    "gridPreferences",
+    "gridViews", "gridPreferences",
     "requests",
     "imports",
     "exchangeRates",
@@ -267,6 +222,7 @@ export async function indexes(db) {
     "supplierPrices",
     "taxWithholdings",
     "assetTransfers",
+    "unitsOfMeasure", "currencies", "priceLists", "productionBatches", "dispatches", "applications", "controlSettings",
   ]) {
     await db
       .collection(name)
@@ -280,15 +236,12 @@ export async function indexes(db) {
     "warehouses",
     "taxRates",
     "assetCategories",
-    "units",
-    "subaccounts",
-    "numberSeries",
+    "unitsOfMeasure",
+    "currencies",
   ])
     await db
       .collection(name)
       .createIndex({ companyId: 1, code: 1 }, { unique: true });
-  for (const kind of ["customers", "suppliers", "items"])
-    await db.collection(kind).createIndex({ companyId: 1, code: 1, id: 1 });
   await db.collection("users").createIndex({ email: 1 }, { unique: true });
   await db.collection("users").createIndex({ id: 1 }, { unique: true });
   await db.collection("companies").createIndex({ id: 1 }, { unique: true });

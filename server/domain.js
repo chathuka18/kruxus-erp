@@ -1,8 +1,9 @@
-import { nextNumber } from "./enhancements.js";
-import * as bankReference from "./bank-reference.js";
+import * as bankReference from './bank-reference.js';
 import { fail } from "./db.js";
 import { rate, convert } from "./currency.js";
 import { track } from "./tracking.js";
+import { nextNumber, SERIES } from "./numbering.js";
+import * as projects from "./projects.js";
 import {
   num,
   positive,
@@ -16,12 +17,6 @@ import {
   hash,
 } from "./values.js";
 export const TYPES = {
-  units: {
-    module: "INVENTORY",
-    fields: ["code", "name", "dimension", "isActive"],
-  },
-  subaccounts: { module: "ACCOUNTING", fields: ["code", "name", "isActive"] },
-  memos: { module: "TRADE" },
   accounts: {
     module: "ACCOUNTING",
     fields: [
@@ -29,9 +24,11 @@ export const TYPES = {
       "name",
       "accountType",
       "normalBalance",
-      "financialCategory",
       "isCashAccount",
       "isActive",
+      "parentId",
+      "reportGroup",
+      "description",
     ],
   },
   periods: {
@@ -47,12 +44,15 @@ export const TYPES = {
       "phone",
       "address",
       "taxNumber",
-      "termsDays",
-      "mandateNumber",
-      "bankPayerNames",
+      "termsDays", "mandateNumber", "bankPayerNames",
       "creditLimitMinor",
       "controlAccountId",
       "isActive",
+      "category",
+      "priceCategory",
+      "salesRep",
+      "currencyCode",
+      "contactPerson",
     ],
   },
   suppliers: {
@@ -64,12 +64,14 @@ export const TYPES = {
       "phone",
       "address",
       "taxNumber",
-      "termsDays",
-      "mandateNumber",
-      "bankPayerNames",
-      "bankAccountNumber",
+      "termsDays", "mandateNumber", "bankPayerNames", "bankAccountNumber",
       "controlAccountId",
       "isActive",
+      "itemsSupplied",
+      "bankName",
+      "bankBranch",
+      "currencyCode",
+      "contactPerson",
     ],
   },
   items: {
@@ -87,7 +89,6 @@ export const TYPES = {
       "warrantyMonths",
       "preferredSupplierId",
       "unitOfMeasure",
-      "subaccountId",
       "salesPriceMinor",
       "inventoryAccountId",
       "cogsAccountId",
@@ -95,9 +96,27 @@ export const TYPES = {
       "expenseAccountId",
       "taxRateId",
       "isActive",
+      "itemClass",
+      "category",
+      "description",
+      "packWeight",
+      "packWeightUom",
+      "highValue",
+      "shelfLifeDays",
+      "purchasePriceMinor",
+      "defaultWarehouseId",
+      "purchaseUom",
     ],
   },
-  warehouses: { module: "INVENTORY", fields: ["code", "name", "isActive"] },
+  warehouses: { module: "INVENTORY", fields: ["code", "name", "isActive", "storeType", "isHighValue"] },
+  unitsOfMeasure: { module: "INVENTORY", fields: ["code", "name", "uomType", "decimals", "factor", "isActive"] },
+  currencies: { module: "FINANCE", fields: ["code", "name", "symbol", "isActive"] },
+  priceLists: { module: "SALES" },
+  productionBatches: { module: "INVENTORY" },
+  dispatches: { module: "SALES" },
+  applications: { module: "TRADE" },
+  boms: { module: "INVENTORY" },
+  bankRecs: { module: "BANKING" },
   taxRates: {
     module: "FINANCE",
     fields: [
@@ -113,33 +132,7 @@ export const TYPES = {
   },
   bankAccounts: {
     module: "BANKING",
-    fields: [
-      "code",
-      "name",
-      "accountNumber",
-      "glAccountId",
-      "isActive",
-      "nextChequeNumber",
-      "lastChequeNumber",
-      "currencyCode",
-      "bankName",
-      "branch",
-      "chargesAccountId",
-      "interestAccountId",
-      "suspenseAccountId",
-      "fxAccountId",
-      "clearingAccountId",
-      "openingReconciledDate",
-      "openingReconciledBalanceMinor",
-      "amountToleranceMinor",
-      "dateWindowDays",
-      "chequeWindowDays",
-      "autoConfirmScore",
-      "suggestScore",
-      "maxGroupItems",
-      "columnMapping",
-      "referencePatterns",
-    ],
+    fields: ["code", "name", "accountNumber", "glAccountId", "isActive", "nextChequeNumber", "lastChequeNumber", "currencyCode", "bankName", "branch", "chargesAccountId", "interestAccountId", "suspenseAccountId", "fxAccountId", "clearingAccountId", "openingReconciledDate", "openingReconciledBalanceMinor", "amountToleranceMinor", "dateWindowDays", "chequeWindowDays", "autoConfirmScore", "suggestScore", "maxGroupItems", "columnMapping", "referencePatterns"],
   },
   documents: { module: "TRADE" },
   settlements: { module: "TRADE" },
@@ -174,6 +167,14 @@ export const TYPES = {
   rfqs: { module: "PURCHASES" },
   supplierQuotes: { module: "PURCHASES" },
   audit: { module: "CONTROLS" },
+  jobs: { module: "PROJECTS" },
+  jobBudgets: { module: "PROJECTS" },
+  ious: { module: "PROJECTS" },
+  timesheets: { module: "PROJECTS" },
+  jobIssues: { module: "PROJECTS" },
+  jobAllocations: { module: "PROJECTS" },
+  resources: { module: "PROJECTS", fields: ["code", "name", "resourceType", "costRateMinor", "billRateMinor", "department", "email", "phone", "isActive"] },
+  jobCostCategories: { module: "PROJECTS", fields: ["code", "name", "accountId", "kind", "isActive"] },
 };
 export const moduleFor = (kind, body = {}) =>
   TYPES[kind]?.module === "TRADE"
@@ -194,8 +195,7 @@ export async function account(s, id, type) {
 }
 export async function active(s, kind, id) {
   const r = await s.get(kind, positive(id));
-  if (r.isActive === false || r.deleted)
-    fail("Selected master record is inactive");
+  if (r.isActive === false) fail("Selected master record is inactive");
   return r;
 }
 export async function openPeriod(s, when) {
@@ -209,12 +209,9 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
   await openPeriod(s, when);
   if (!Array.isArray(lines) || lines.length < 2)
     fail("At least two journal lines are required");
-  const completed = [
-    ...(await s.all("bankReconciliations", { status: "COMPLETED" })),
-    ...(await s.all("bankReconSessions", { status: "APPROVED" })),
-  ];
+  const completed = [...await s.all("bankReconciliations", { status: "COMPLETED" }),...await s.all("bankReconSessions",{status:"APPROVED"})];
   for (const reconciliation of completed)
-    if (when <= (reconciliation.date || reconciliation.periodTo)) {
+    if (when <= (reconciliation.date||reconciliation.periodTo)) {
       const bank = await s.get("bankAccounts", reconciliation.bankAccountId);
       if (lines.some((l) => Number(l.accountId) === bank.glAccountId))
         fail(
@@ -233,11 +230,12 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
     await account(s, line.accountId);
     debit += dr;
     credit += cr;
-    if (line.subaccountId) await active(s, "subaccounts", line.subaccountId);
     if (line.costCenterId) await active(s, "costCenters", line.costCenterId);
     if (line.branchId) await active(s, "branches", line.branchId);
+    if (line.jobId) await projects.assertPostable(s, line.jobId, sourceType, when);
     rows.push({
-      ...(line.subaccountId ? { subaccountId: Number(line.subaccountId) } : {}),
+      ...(line.jobId ? { jobId: Number(line.jobId) } : {}),
+      ...(line.jobId && line.costCategory ? { costCategory: String(line.costCategory).toUpperCase() } : {}),
       ...(line.costCenterId ? { costCenterId: Number(line.costCenterId) } : {}),
       ...(line.branchId ? { branchId: Number(line.branchId) } : {}),
       accountId: Number(line.accountId),
@@ -246,17 +244,11 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
       description: String(line.description || memo).slice(0, 500),
     });
   }
-  if (!lines.some((l) => l.debitMinor || l.creditMinor))
-    fail("Journal has no amount");
+  if(!lines.some(l=>l.debitMinor||l.creditMinor))fail('Journal has no amount');
+  if (rows.some((r) => r.jobId)) await projects.budgetGuard(s, rows);
   if (!Number.isSafeInteger(debit) || debit !== credit)
     fail("Journal debits must equal credits");
-  const bankRefs = await bankReference.journalReferences(
-    s,
-    when,
-    rows,
-    sourceType,
-    sourceId,
-  );
+  const bankRefs=await bankReference.journalReferences(s,when,rows,sourceType,sourceId);
   const entry = await s.add("journals", {
     entryDate: when,
     memo: text(memo, "Memo", 1000),
@@ -266,18 +258,9 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
     status: "POSTED",
     totalMinor: debit,
   });
-  for (const ref of bankRefs)
-    await s.set("bankReferences", ref.id, {
-      journalId: entry.id,
-      status: "POSTED",
-    });
-  s.createdJournalIds = [...(s.createdJournalIds || []), entry.id];
-  s.affectedBankIds = [
-    ...new Set([
-      ...(s.affectedBankIds || []),
-      ...bankRefs.map((r) => r.bankAccountId).filter(Boolean),
-    ]),
-  ];
+  for(const ref of bankRefs)await s.set("bankReferences",ref.id,{journalId:entry.id,status:"POSTED"});
+  s.createdJournalIds=[...(s.createdJournalIds||[]),entry.id];
+  s.affectedBankIds=[...new Set([...(s.affectedBankIds||[]),...bankRefs.map(r=>r.bankAccountId).filter(Boolean)])];
   await s.audit("JOURNAL_POSTED", entry.id);
   return entry;
 }
@@ -311,7 +294,9 @@ export async function moveStock(
 ) {
   const item = await active(s, "items", itemId);
   if (item.itemType !== "STOCK") fail("Select a stock item");
-  await active(s, "warehouses", warehouseId);
+  const store = await active(s, "warehouses", warehouseId);
+  if (item.highValue && !store.isHighValue && (await s.all("warehouses", { isHighValue: true })).length)
+    fail(`${item.code} is a high-value item and can only be received or issued in the High-value store`);
   const priorMoves = await s.all("stockMoves", {
     itemId: Number(itemId),
     warehouseId: Number(warehouseId),
@@ -378,8 +363,6 @@ export async function moveStock(
     itemId: Number(itemId),
     warehouseId: Number(warehouseId),
     quantity4: sign * quantity4,
-    subaccountId: item.subaccountId || null,
-    unitOfMeasure: item.unitOfMeasure,
     valueMinor: sign * cost,
     date: when,
     reference,
@@ -393,23 +376,20 @@ export async function master(s, kind, b, old) {
   for (const key of def.fields) if (b[key] !== undefined) row[key] = b[key];
   row.code = text(row.code, "Code", 80);
   row.name = text(row.name || row.code, "Name");
-  if (b.isActive !== undefined && typeof b.isActive !== "boolean")
-    fail("Active flag must be true or false");
   row.isActive = row.isActive !== false;
   if (old) {
     version(old, b);
     if (old.code !== row.code) fail("Existing master codes are immutable");
   }
-  if (kind === "units" && !/^[A-Z][A-Z0-9_-]{0,14}$/.test(row.code))
-    fail("Unit code must be uppercase letters/digits (maximum 15)");
-  if (kind === "units") {
-    row.dimension = text(row.dimension || "QUANTITY", "Dimension", 30);
-    if (
-      !["QUANTITY", "WEIGHT", "VOLUME", "LENGTH", "PACKAGING"].includes(
-        row.dimension,
-      )
-    )
-      fail("Select a valid UOM dimension");
+  if (kind === "resources") {
+    if (!["EMPLOYEE", "EQUIPMENT", "VEHICLE", "SUBCONTRACTOR"].includes(row.resourceType)) row.resourceType = "EMPLOYEE";
+    row.costRateMinor = num(row.costRateMinor || 0, "Cost rate");
+    row.billRateMinor = num(row.billRateMinor || 0, "Billing rate");
+  }
+  if (kind === "jobCostCategories") {
+    row.code = row.code.toUpperCase();
+    row.accountId = (await account(s, row.accountId, "EXPENSE")).id;
+    row.kind = row.kind === "OVERHEAD" ? "OVERHEAD" : "DIRECT";
   }
   if (kind === "accounts") {
     if (
@@ -419,16 +399,6 @@ export async function master(s, kind, b, old) {
       !["DEBIT", "CREDIT"].includes(row.normalBalance)
     )
       fail("Invalid account classification");
-    if (row.financialCategory) {
-      const allowed =
-        row.accountType === "INCOME"
-          ? ["REVENUE", "OTHER_INCOME"]
-          : row.accountType === "EXPENSE"
-            ? ["COST_OF_SALES", "OPERATING_EXPENSE", "OTHER_EXPENSE"]
-            : [];
-      if (!allowed.includes(row.financialCategory))
-        fail("Financial category does not match account type");
-    }
     if (
       row.isCashAccount &&
       (row.accountType !== "ASSET" || row.normalBalance !== "DEBIT")
@@ -441,6 +411,46 @@ export async function master(s, kind, b, old) {
         !!old.isCashAccount !== !!row.isCashAccount)
     )
       fail("Account classification is immutable; create a new account");
+  }
+  if (kind === "accounts") {
+    row.parentId = row.parentId ? Number(row.parentId) : null;
+    if (row.parentId) {
+      const parent = await s.get("accounts", row.parentId);
+      if (parent.accountType !== row.accountType)
+        fail("A sub-account must have the same type as its parent account");
+      if (old && parent.id === old.id) fail("An account cannot be its own parent");
+      let cursor = parent, depth = 0;
+      while (cursor.parentId && depth < 10) {
+        if (old && cursor.parentId === old.id) fail("Circular account hierarchy");
+        cursor = await s.get("accounts", cursor.parentId);
+        depth++;
+      }
+    }
+    const groups = ["", "CASH", "RECEIVABLES", "INVENTORY", "OTHER_CURRENT_ASSET", "NON_CURRENT_ASSET", "CURRENT_LIABILITY", "NON_CURRENT_LIABILITY", "EQUITY", "REVENUE", "OTHER_INCOME", "COST_OF_SALES", "SELLING_EXPENSE", "ADMIN_EXPENSE", "FINANCE_COST", "INCOME_TAX"];
+    row.reportGroup = String(row.reportGroup || "");
+    if (!groups.includes(row.reportGroup)) fail("Invalid statement line");
+    row.description = String(row.description || "").slice(0, 500);
+  }
+  if (kind === "warehouses") {
+    row.storeType = row.storeType || "GENERAL";
+    if (!["GENERAL", "RAW_MATERIAL", "PRODUCTION", "FINISHED_GOODS", "HIGH_VALUE"].includes(row.storeType))
+      fail("Invalid store type");
+    row.isHighValue = row.storeType === "HIGH_VALUE" || !!row.isHighValue;
+  }
+  if (kind === "unitsOfMeasure") {
+    row.code = row.code.toUpperCase();
+    if (!/^[A-Z0-9]{1,10}$/.test(row.code)) fail("UOM code uses 1-10 letters or digits");
+    row.uomType = row.uomType || "COUNT";
+    if (!["WEIGHT", "COUNT", "VOLUME", "LENGTH"].includes(row.uomType)) fail("Invalid UOM type");
+    row.decimals = num(row.decimals ?? 2, "Decimals");
+    if (row.decimals > 4) fail("At most four decimals are supported");
+    row.factor = Number(row.factor || 1);
+    if (!(row.factor > 0)) fail("Conversion factor must be positive");
+  }
+  if (kind === "currencies") {
+    row.code = row.code.toUpperCase();
+    if (!/^[A-Z]{3}$/.test(row.code)) fail("Currency code must have three letters");
+    row.symbol = String(row.symbol || row.code).slice(0, 5);
   }
   if (kind === "periods") {
     date(row.startDate);
@@ -460,19 +470,6 @@ export async function master(s, kind, b, old) {
     row.status = "OPEN";
   }
   if (["customers", "suppliers"].includes(kind)) {
-    for (const [key, max] of [
-      ["email", 254],
-      ["phone", 50],
-      ["address", 2000],
-      ["taxNumber", 100],
-    ]) {
-      if (row[key] != null && typeof row[key] !== "string")
-        fail(key + " must be text");
-      row[key] = String(row[key] || "").trim();
-      if (row[key].length > max) fail(key + " is too long");
-    }
-    if (row.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email))
-      fail("Enter a valid email address");
     row.termsDays = num(row.termsDays || 0, "Terms");
     row.controlAccountId = Number(
       row.controlAccountId ||
@@ -497,18 +494,14 @@ export async function master(s, kind, b, old) {
       fail("Control account cannot be changed on an existing party");
   }
   if (["customers", "suppliers"].includes(kind)) {
-    for (const key of [
-      "mandateNumber",
-      "bankPayerNames",
-      "bankAccountNumber",
-    ]) {
-      if (row[key] != null && typeof row[key] !== "string")
-        fail(key + " must be text");
-      row[key] = String(row[key] || "")
-        .trim()
-        .slice(0, key === "bankPayerNames" ? 2000 : 35);
-    }
+    for (const key of ["category", "priceCategory", "salesRep", "contactPerson", "itemsSupplied", "bankName", "bankBranch"])
+      if (row[key] != null) row[key] = String(row[key]).trim().slice(0, 200);
+    row.currencyCode = String(row.currencyCode || "").toUpperCase();
+    if (row.currencyCode && !/^[A-Z]{3}$/.test(row.currencyCode)) fail("Invalid party currency");
+    if (kind === "suppliers" && old && ["bankAccountNumber", "bankName", "bankBranch"].some((k) => b[k] !== undefined && String(b[k] || "") !== String(old[k] || "")))
+      await s.audit("SUPPLIER_BANK_DETAILS_CHANGED", old.id, { before: { bankAccountNumber: old.bankAccountNumber, bankName: old.bankName }, after: { bankAccountNumber: b.bankAccountNumber, bankName: b.bankName } });
   }
+  if(['customers','suppliers'].includes(kind)){for(const key of ['mandateNumber','bankPayerNames','bankAccountNumber']){if(row[key]!=null&&typeof row[key]!=='string')fail(key+' must be text');row[key]=String(row[key]||'').trim().slice(0,key==='bankPayerNames'?2000:35);}}
   if (kind === "items") {
     if (!["STOCK", "SERVICE"].includes(row.itemType))
       fail("Item type must be STOCK or SERVICE");
@@ -533,35 +526,43 @@ export async function master(s, kind, b, old) {
     if (!["WAC", "FIFO"].includes(row.costingMethod))
       fail("Costing must be WAC or FIFO");
     row.salesPriceMinor = num(row.salesPriceMinor || 0);
-    row.unitOfMeasure = String(row.unitOfMeasure || "UNIT")
-      .trim()
-      .toUpperCase();
-    const builtins = ["UNIT", "KG", "G", "L", "ML", "M", "BOX", "PACK"];
-    const configured = (await s.all("units", { code: row.unitOfMeasure }))[0];
-    if (
-      configured?.isActive === false ||
-      (!builtins.includes(row.unitOfMeasure) &&
-        !configured &&
-        !(
-          old &&
-          String(old.unitOfMeasure || "UNIT")
-            .trim()
-            .toUpperCase() === row.unitOfMeasure
-        ))
-    )
-      fail("Select a defined active unit of measure");
-    if (
-      old &&
-      row.unitOfMeasure !==
-        String(old.unitOfMeasure || "UNIT")
-          .trim()
-          .toUpperCase() &&
-      (await s.all("stockMoves", { itemId: old.id })).length
-    )
-      fail("Unit cannot change after stock movements; create a new item");
-    if (row.subaccountId)
-      row.subaccountId = (await active(s, "subaccounts", row.subaccountId)).id;
-
+    row.purchasePriceMinor = num(row.purchasePriceMinor || 0);
+    row.unitOfMeasure = String(row.unitOfMeasure || "UNIT").trim().toUpperCase();
+    row.purchaseUom = String(row.purchaseUom || row.unitOfMeasure).trim().toUpperCase();
+    const classes = ["RAW_MATERIAL", "PACKING", "FINISHED_GOOD", "TRADING", "CONSUMABLE", "SERVICE"];
+    row.itemClass = row.itemClass || (row.itemType === "SERVICE" ? "SERVICE" : "TRADING");
+    if (!classes.includes(row.itemClass)) fail("Choose a valid item class");
+    if (row.itemType === "SERVICE" && row.itemClass !== "SERVICE") fail("Service items use the SERVICE class");
+    if (row.itemType === "STOCK" && row.itemClass === "SERVICE") fail("Stock items cannot use the SERVICE class");
+    row.highValue = !!row.highValue;
+    row.category = String(row.category || "").trim().slice(0, 80);
+    row.description = String(row.description || "").trim().slice(0, 1000);
+    const uoms = await s.all("unitsOfMeasure");
+    if (uoms.length) {
+      for (const key of ["unitOfMeasure", "purchaseUom"])
+        if (!uoms.some((u) => u.code === row[key] && u.isActive !== false))
+          fail(`Unit of measure ${row[key]} is not defined. Add it under Units of measure first.`);
+    }
+    const uom = uoms.find((u) => u.code === row.unitOfMeasure);
+    if (row.packWeight !== undefined && row.packWeight !== null && row.packWeight !== "") {
+      row.packWeight = Number(row.packWeight);
+      if (!Number.isFinite(row.packWeight) || row.packWeight < 0) fail("Pack weight must be zero or positive");
+    } else row.packWeight = 0;
+    row.packWeightUom = String(row.packWeightUom || (row.packWeight ? "G" : "")).toUpperCase();
+    if (row.itemClass === "FINISHED_GOOD") {
+      if (!(row.packWeight > 0)) fail("Finished goods need a pack weight (for example 250 G)");
+      if (!["G", "KG"].includes(row.packWeightUom)) fail("Pack weight unit must be G or KG");
+    }
+    if (row.highValue && uom && uom.uomType !== "WEIGHT")
+      fail("High-value items must be stocked in a weight unit (G or KG)");
+    row.shelfLifeDays = num(row.shelfLifeDays || 0, "Shelf life days");
+    if (row.defaultWarehouseId) await active(s, "warehouses", row.defaultWarehouseId);
+    else row.defaultWarehouseId = null;
+    if (!b.inventoryAccountId && !old) {
+      const preferred = row.highValue ? "1250" : { RAW_MATERIAL: "1210", PACKING: "1220", FINISHED_GOOD: "1230" }[row.itemClass];
+      const found = preferred && (await s.all("accounts", { code: preferred }))[0];
+      if (found) row.inventoryAccountId = found.id;
+    }
     if (
       old &&
       (row.itemType !== old.itemType || row.costingMethod !== old.costingMethod)
@@ -612,36 +613,10 @@ export async function master(s, kind, b, old) {
     }
   }
   if (kind === "bankAccounts") {
-    row.currencyCode =
-      old?.currencyCode ||
-      (await s.collection("companies").findOne({ id: s.companyId }))
-        .baseCurrency;
-    if (old && String(row.accountNumber || "").startsWith("••••"))
-      row.accountNumber = old.accountNumber;
-    const controlled = [
-      "nextChequeNumber",
-      "lastChequeNumber",
-      "currencyCode",
-      "chargesAccountId",
-      "interestAccountId",
-      "suspenseAccountId",
-      "fxAccountId",
-      "clearingAccountId",
-      "openingReconciledDate",
-      "openingReconciledBalanceMinor",
-      "amountToleranceMinor",
-      "dateWindowDays",
-      "chequeWindowDays",
-      "autoConfirmScore",
-      "suggestScore",
-      "maxGroupItems",
-      "columnMapping",
-      "referencePatterns",
-    ];
-    if (controlled.some((k) => b[k] != null))
-      fail(
-        "Use Bank reconciliation settings for controlled bank configuration",
-      );
+    row.currencyCode=old?.currencyCode||(await s.collection('companies').findOne({id:s.companyId})).baseCurrency;
+    if(old&&String(row.accountNumber||'').startsWith('••••'))row.accountNumber=old.accountNumber;
+    const controlled=["nextChequeNumber","lastChequeNumber","currencyCode","chargesAccountId","interestAccountId","suspenseAccountId","fxAccountId","clearingAccountId","openingReconciledDate","openingReconciledBalanceMinor","amountToleranceMinor","dateWindowDays","chequeWindowDays","autoConfirmScore","suggestScore","maxGroupItems","columnMapping","referencePatterns"];
+    if(controlled.some(k=>b[k]!=null))fail("Use Bank reconciliation settings for controlled bank configuration");
     row.glAccountId = Number(row.glAccountId);
     const a = await account(s, row.glAccountId, "ASSET");
     if (!a.isCashAccount) fail("Select a cash-enabled GL account");
@@ -674,14 +649,9 @@ export async function master(s, kind, b, old) {
     }
   if (kind === "approvalPolicies") {
     if (
-      ![
-        "DOCUMENT",
-        "ORDER",
-        "JOURNAL",
-        "BANK",
-        "RECONCILIATION",
-        "MEMO",
-      ].includes(row.entityType)
+      !["DOCUMENT", "ORDER", "JOURNAL", "BANK", "RECONCILIATION"].includes(
+        row.entityType,
+      )
     )
       fail("Invalid approval entity");
     if (!Array.isArray(row.approverIds) || !row.approverIds.length)
@@ -759,13 +729,9 @@ export async function calculateLines(s, lines, ar) {
       accountId !== item.inventoryAccountId
     )
       fail("Stock purchases must use the item inventory account");
-    const subaccountId = raw.subaccountId || item?.subaccountId;
-    if (subaccountId) await active(s, "subaccounts", subaccountId);
     if (raw.costCenterId) await active(s, "costCenters", raw.costCenterId);
     if (raw.branchId) await active(s, "branches", raw.branchId);
     out.push({
-      ...(subaccountId ? { subaccountId: Number(subaccountId) } : {}),
-      unitOfMeasure: item?.unitOfMeasure || "UNIT",
       ...(raw.costCenterId ? { costCenterId: Number(raw.costCenterId) } : {}),
       ...(raw.branchId ? { branchId: Number(raw.branchId) } : {}),
       tags: raw.tags || [],
@@ -796,10 +762,20 @@ export async function document(s, b, old) {
   const kind = old?.kind || b.kind;
   if (!["AR_INVOICE", "AP_BILL"].includes(kind)) fail("Invalid document kind");
   const ar = kind === "AR_INVOICE";
+  const docType = old?.docType || b.docType || (ar ? "INVOICE" : "BILL");
+  if (!(ar ? ["INVOICE", "DEBIT_MEMO", "CASH_SALE"] : ["BILL", "CREDIT_ADJ"]).includes(docType))
+    fail("Invalid document type for this ledger");
   if (old) {
     version(old, b);
     if (old.status !== "DRAFT")
       fail("Only drafts can be edited; use a credit or reversal", 409);
+  }
+  let originalDocumentId = null;
+  if (b.originalDocumentId && ["DEBIT_MEMO", "CREDIT_ADJ"].includes(docType)) {
+    const original = await s.get("documents", b.originalDocumentId);
+    if (original.kind !== kind || Number(original.partyId) !== Number(b.partyId) || original.status !== "POSTED")
+      fail("The referenced document must be a posted document for the same party");
+    originalDocumentId = original.id;
   }
   const party = await active(s, ar ? "customers" : "suppliers", b.partyId);
   date(b.date);
@@ -834,6 +810,13 @@ export async function document(s, b, old) {
     totalMinor: lines.reduce((a, l) => a + l.totalMinor, 0),
     status: "DRAFT",
     outstandingMinor: 0,
+    docType,
+    originalDocumentId,
+    ...(await linkedOrder(s, kind, b, old)),
+    notes: String(b.notes || "").slice(0, 1000),
+    supplyDate: b.supplyDate ? date(b.supplyDate) : b.date,
+    placeOfSupply: String(b.placeOfSupply || "").slice(0, 120),
+    paymentMode: String(b.paymentMode || "").slice(0, 40),
     editors: [...new Set([...(old?.editors || []), s.userId])],
   };
   num(row.totalMinor, "Total", 1);
@@ -849,11 +832,7 @@ export async function document(s, b, old) {
     : await s.add("documents", row);
   if (!old)
     await s.set("documents", result.id, {
-      number: await nextNumber(
-        s,
-        ar ? "AR_INVOICE" : "AP_BILL",
-        ar ? "INV" : "BILL",
-      ),
+      number: await nextNumber(s, SERIES[docType], { manual: b.number, date: b.date }),
     });
   await invalidate(s, "DOCUMENT", result.id);
   await s.audit(old ? "DOCUMENT_EDITED" : "DOCUMENT_CREATED", result.id);
@@ -892,24 +871,30 @@ export async function postDocument(s, id) {
   const d = await s.get("documents", id);
   if (d.status === "POSTED") return d;
   if (d.status !== "DRAFT") fail("Document is not a draft", 409);
-  if (!(d.memoId && s.postingMemoId === d.memoId))
-    await approved(s, "DOCUMENT", d);
+  await approved(s, "DOCUMENT", d);
   await openPeriod(s, d.date);
   const ar = d.kind === "AR_INVOICE",
     party = await active(s, ar ? "customers" : "suppliers", d.partyId);
   await account(s, party.controlAccountId, ar ? "ASSET" : "LIABILITY");
-  if (ar && party.creditLimitMinor != null) {
+  const settings = await controls(s);
+  let creditWarning = null;
+  if (ar && party.creditLimitMinor != null && d.docType !== "CASH_SALE") {
     const open = await s.all("documents", {
       kind: "AR_INVOICE",
       partyId: party.id,
       status: "POSTED",
     });
-    if (
-      open.reduce((a, r) => a + r.outstandingMinor, 0) + d.totalMinor >
-      party.creditLimitMinor
-    )
-      fail("Customer credit limit exceeded", 409);
+    const exposure = open.reduce((a, r) => a + r.outstandingMinor, 0) + d.totalMinor;
+    if (exposure > party.creditLimitMinor) {
+      const override = s.overrideCreditLimit === true;
+      if (settings.creditLimitMode === "WARN" || override) {
+        creditWarning = `Credit limit exceeded by ${(exposure - party.creditLimitMinor) / 100}`;
+        await s.audit(override ? "CREDIT_LIMIT_OVERRIDE" : "CREDIT_LIMIT_WARNING", d.id, { exposureMinor: exposure, limitMinor: party.creditLimitMinor });
+      } else fail("Customer credit limit exceeded. A user with Sales approval can post with a credit-limit override.", 409);
+    }
   }
+  const deferStock = ar && (d.docType || "INVOICE") === "INVOICE" && settings.invoiceStockMode === "ON_GIN";
+  const noStock = ["DEBIT_MEMO", "CREDIT_ADJ"].includes(d.docType);
   const entries = [
     {
       accountId: party.controlAccountId,
@@ -918,8 +903,9 @@ export async function postDocument(s, id) {
   ];
   const lines = [];
   for (const l of d.lines) {
+    const jobId = l.jobId || d.jobId || null;
     entries.push({
-      ...(l.subaccountId ? { subaccountId: l.subaccountId } : {}),
+      ...(jobId ? { jobId, costCategory: l.costCategory || d.costCategory || null } : {}),
       ...(l.costCenterId ? { costCenterId: l.costCenterId } : {}),
       ...(l.branchId ? { branchId: l.branchId } : {}),
       accountId:
@@ -937,9 +923,13 @@ export async function postDocument(s, id) {
         [ar ? "creditMinor" : "debitMinor"]: l.taxMinor,
       });
     let costMinor = d.fulfillmentId ? l.costMinor : 0;
-    if (l.itemId && !d.fulfillmentId) {
+    let deferred = false;
+    if (l.itemId && !d.fulfillmentId && !noStock) {
       const item = await active(s, "items", l.itemId);
-      if (item.itemType === "STOCK") {
+      if (item.itemType === "STOCK" && deferStock) deferred = true;
+      else if (item.itemType === "STOCK") {
+        if (ar && !(l.tags || []).length && item.trackingMode === "LOT")
+          l.tags = await fefo(s, item, d.warehouseId, l.quantity4, d.date);
         costMinor = await moveStock(
           s,
           item.id,
@@ -953,20 +943,12 @@ export async function postDocument(s, id) {
         );
         if (ar && costMinor)
           entries.push(
-            {
-              accountId: item.cogsAccountId,
-              subaccountId: l.subaccountId,
-              debitMinor: costMinor,
-            },
-            {
-              accountId: item.inventoryAccountId,
-              subaccountId: l.subaccountId,
-              creditMinor: costMinor,
-            },
+            { accountId: item.cogsAccountId, debitMinor: costMinor, ...(jobId ? { jobId, costCategory: "MATERIALS" } : {}) },
+            { accountId: item.inventoryAccountId, creditMinor: costMinor },
           );
       }
     }
-    lines.push({ ...l, costMinor });
+    lines.push({ ...l, costMinor, ...(deferred ? { stockDeferred: true, dispatchedQuantity4: 0 } : {}) });
   }
   const entry = await journal(
     s,
@@ -977,13 +959,53 @@ export async function postDocument(s, id) {
     d.id,
   );
   await s.audit("DOCUMENT_POSTED", d.id);
+  // IRD: every VAT-bearing sales document gets the next tax-invoice serial number.
+  const taxInvoiceNumber = ar && d.taxMinor > 0 ? await nextNumber(s, "TAX_INVOICE", { date: d.date }) : null;
   return s.set("documents", d.id, {
     status: "POSTED",
     journalId: entry.id,
+    ...(taxInvoiceNumber ? { taxInvoiceNumber } : {}),
+    postedBy: s.userId,
+    postedAt: new Date().toISOString(),
     outstandingMinor: d.totalMinor,
     outstandingCurrencyMinor: d.totalCurrencyMinor || d.totalMinor,
     lines,
+    ...(lines.some((l) => l.stockDeferred) ? { dispatchStatus: "PENDING" } : {}),
+    ...(creditWarning ? { creditWarning } : {}),
   });
+}
+// A supplier bill can quote the purchase order it settles; it then relieves the
+// PO commitment on the job and inherits the PO's job and cost category.
+async function linkedOrder(s, kind, b, old) {
+  let orderId = b.orderId ?? old?.orderId ?? null, jobId = b.jobId, costCategory = b.costCategory;
+  if (orderId && kind === "AP_BILL") {
+    const o = await s.get("orders", orderId);
+    if (o.kind !== "PURCHASE" || o.partyId !== Number(b.partyId)) fail("The purchase order belongs to another supplier");
+    jobId = jobId || o.jobId;
+    costCategory = costCategory || o.costCategory;
+    orderId = o.id;
+  } else orderId = null;
+  return { ...(orderId ? { orderId: Number(orderId) } : {}), jobId: await projects.jobRef(s, jobId), costCategory: costCategory ? String(costCategory).toUpperCase() : null };
+}
+export async function fefo(s, item, warehouseId, quantity4, when) {
+  if ((item.trackingMode || "NONE") === "NONE") return [];
+  const tags = (await s.all("stockTags", { itemId: item.id, warehouseId: Number(warehouseId) }))
+    .filter((t) => t.quantity4 > 0 && (!t.expiryDate || t.expiryDate >= when))
+    .sort((a, b) => (a.expiryDate || "9999").localeCompare(b.expiryDate || "9999") || a.id - b.id);
+  const out = [];
+  let left = quantity4;
+  for (const t of tags) {
+    if (!left) break;
+    const take = Math.min(left, t.quantity4);
+    out.push({ tag: t.tag, quantity: String(take / 10000), ...(t.expiryDate ? { expiryDate: t.expiryDate } : {}) });
+    left -= take;
+  }
+  if (left) fail(`Not enough unexpired batch stock of ${item.code} in the selected store`, 409);
+  return out;
+}
+export const nextTaxNumber = (s, code, when) => nextNumber(s, code, { date: when });
+export async function controls(s) {
+  return (await s.all("controlSettings"))[0] || {};
 }
 export async function settlement(s, b) {
   if (!["AR_RECEIPT", "AP_PAYMENT"].includes(b.kind))
@@ -993,14 +1015,17 @@ export async function settlement(s, b) {
   date(b.date);
   const cash = await account(s, b.cashAccountId, "ASSET");
   if (!cash.isCashAccount) fail("Choose a cash-enabled GL account");
-  if (!Array.isArray(b.allocations))
-    fail("Enter allocations or an unapplied receipt/payment amount");
+  const allocationsIn = Array.isArray(b.allocations) ? b.allocations : [];
+  const hasAmount = b.amountMinor !== undefined && b.amountMinor !== null && b.amountMinor !== "";
+  if (!allocationsIn.length && !hasAmount)
+    fail("Enter the amount received/paid or allocate to at least one open document");
   let total = 0;
   const seen = new Set(),
     allocations = [];
-  for (const a of b.allocations) {
+  for (const a of allocationsIn) {
+    const value = num(a.amountMinor, "Allocation", 0);
+    if (!value) continue;
     const d = await s.get("documents", a.documentId);
-    const value = num(a.amountMinor, "Allocation", 1);
     if (d.rate8 && d.rate8 !== 100000000)
       fail("Use the foreign-currency settlement workflow for this document");
     if (
@@ -1011,32 +1036,28 @@ export async function settlement(s, b) {
       value > d.outstandingMinor ||
       b.date < d.date
     )
-      fail("Invalid allocation or amount exceeds outstanding balance");
+      fail(`Invalid allocation for ${d.number || d.id}: the amount exceeds the open balance, the date precedes the document, or the party differs`);
     seen.add(d.id);
     total += value;
-    allocations.push({ documentId: d.id, amountMinor: value });
+    allocations.push({ documentId: d.id, number: d.number, amountMinor: value });
     await s.set("documents", d.id, {
       outstandingMinor: d.outstandingMinor - value,
       outstandingCurrencyMinor:
         (d.outstandingCurrencyMinor ?? d.outstandingMinor) - value,
     });
   }
-  const allocated = total;
-  total =
-    b.amountMinor == null
-      ? total
-      : num(b.amountMinor, "Receipt/payment total", 1);
-  if (total < allocated) fail("Allocated amount exceeds receipt/payment total");
-  const unapplied = total - allocated;
-  num(total, "Settlement", 1);
-  const advanceControl = unapplied
-    ? await standard(s, ar ? "2300" : "1500")
-    : null;
+  const received = hasAmount ? num(b.amountMinor, ar ? "Amount received" : "Amount paid", 1) : total;
+  num(received, "Settlement", 1);
+  if (total > received)
+    fail("Allocated amounts exceed the amount received/paid");
+  const unapplied = received - total;
   const withholding = num(b.withholdingMinor || 0, "Withholding");
-  if (withholding >= total || (withholding && withholding >= allocated))
-    fail("Withholding must be below the allocated invoice/bill amount");
+  if (withholding >= received)
+    fail("Withholding must be below the settlement total");
   if (withholding)
     await account(s, b.withholdingAccountId, ar ? "ASSET" : "LIABILITY");
+  const prepaymentAccount = unapplied ? await standard(s, ar ? "2300" : "1500") : null;
+  const number = await nextNumber(s, SERIES[b.kind], { manual: b.number, date: b.date });
   const result = await s.add("settlements", {
     withholdingMinor: withholding,
     withholdingAccountId: withholding ? Number(b.withholdingAccountId) : null,
@@ -1044,35 +1065,26 @@ export async function settlement(s, b) {
     partyId: party.id,
     date: b.date,
     cashAccountId: cash.id,
-    totalMinor: total,
-    allocatedMinor: allocated,
+    totalMinor: received,
+    allocatedMinor: total,
     unappliedMinor: unapplied,
     allocations,
     status: "POSTED",
     reference: String(b.reference || ""),
+    paymentMethod: String(b.paymentMethod || (ar ? "CASH" : "TRANSFER")),
+    memo: String(b.memo || "").slice(0, 500),
+    number,
   });
-  const ref = await bankReference.captureReference(s, b, {
-    sourceCollection: "settlements",
-    sourceId: result.id,
-    glAccountId: cash.id,
-    amountMinor: total - withholding,
-    direction: ar ? "IN" : "OUT",
-    partyId: party.id,
-    kind: b.kind,
-    date: b.date,
-  });
-  await s.set("settlements", result.id, {
-    ...bankReference.referenceFields(ref),
-    number: ref.documentNumber,
-  });
+  const ref = await bankReference.captureReference(s, b, { sourceCollection: "settlements", sourceId: result.id, glAccountId: cash.id, amountMinor: received - withholding, direction: ar ? "IN" : "OUT", partyId: party.id, kind: b.kind, date: b.date, documentNumber: number });
+  await s.set("settlements", result.id, { ...bankReference.referenceFields(ref), number });
   const entry = await journal(
     s,
     b.date,
-    `${b.kind} #${result.id}`,
+    `${number} ${party.name}`,
     [
       {
         accountId: cash.id,
-        [ar ? "debitMinor" : "creditMinor"]: total - withholding,
+        [ar ? "debitMinor" : "creditMinor"]: received - withholding,
       },
       ...(withholding
         ? [
@@ -1082,19 +1094,20 @@ export async function settlement(s, b) {
             },
           ]
         : []),
-      ...(allocated
+      ...(total
         ? [
             {
               accountId: party.controlAccountId,
-              [ar ? "creditMinor" : "debitMinor"]: allocated,
+              [ar ? "creditMinor" : "debitMinor"]: total,
             },
           ]
         : []),
       ...(unapplied
         ? [
             {
-              accountId: advanceControl,
+              accountId: prepaymentAccount,
               [ar ? "creditMinor" : "debitMinor"]: unapplied,
+              description: `${ar ? "Customer" : "Supplier"} prepayment ${number}`,
             },
           ]
         : []),
@@ -1102,6 +1115,24 @@ export async function settlement(s, b) {
     b.kind,
     result.id,
   );
+  let advanceId = null;
+  if (unapplied) {
+    const adv = await s.add("advances", {
+      kind: ar ? "AR_ADVANCE" : "AP_ADVANCE",
+      partyId: party.id,
+      date: b.date,
+      totalMinor: unapplied,
+      availableMinor: unapplied,
+      cashAccountId: cash.id,
+      controlAccountId: prepaymentAccount,
+      status: "POSTED",
+      reference: number,
+      settlementId: result.id,
+      journalId: entry.id,
+      number: await nextNumber(s, SERIES[ar ? "AR_ADVANCE" : "AP_ADVANCE"], { date: b.date, manual: b.prepaymentNumber || `${number}-P` }),
+    });
+    advanceId = adv.id;
+  }
   if (withholding)
     await s.add("taxWithholdings", {
       kind: ar ? "AR_WITHHOLDING" : "AP_WITHHOLDING",
@@ -1113,46 +1144,16 @@ export async function settlement(s, b) {
       certificate: String(b.certificate || ""),
       status: "POSTED",
     });
-  if (unapplied) {
-    const advance = await s.add("advances", {
-      kind: ar ? "AR_ADVANCE" : "AP_ADVANCE",
-      partyId: party.id,
-      date: b.date,
-      totalMinor: unapplied,
-      availableMinor: unapplied,
-      cashAccountId: cash.id,
-      controlAccountId: advanceControl,
-      status: "POSTED",
-      journalId: entry.id,
-      settlementId: result.id,
-      number: "UNAP-" + ref.documentNumber,
-    });
-    await s.set("settlements", result.id, { advanceId: advance.id });
-  }
-  await s.set("bankReferences", ref.id, {
-    journalId: entry.id,
-    status: "POSTED",
-  });
+  await s.set("bankReferences",ref.id,{journalId:entry.id,status:"POSTED"});
   await s.audit("SETTLEMENT_POSTED", result.id);
   return s.set("settlements", result.id, {
     journalId: entry.id,
-    number: ref.documentNumber,
+    number,
+    advanceId,
   });
 }
 export async function reverseSettlement(s, id, b) {
   const r = await s.get("settlements", id);
-  if (r.advanceId) {
-    const a = await s.get("advances", r.advanceId);
-    if (
-      a.availableMinor !== a.totalMinor ||
-      (await s.all("advanceUses", { advanceId: a.id })).length
-    )
-      fail(
-        "Receipt has subsequent advance applications/refunds; reverse those first",
-        409,
-      );
-    await s.set("advances", a.id, { status: "REVERSED", availableMinor: 0 });
-  }
   if (r.status === "REVERSED") return r;
   date(b.date);
   if (b.date < r.date) fail("Reversal cannot precede the transaction");
@@ -1163,7 +1164,7 @@ export async function reverseSettlement(s, id, b) {
     )
   )
     fail("Unmatch the bank entry before reversing", 409);
-  await bankReference.assertJournalMutable(s, r.journalId);
+  await bankReference.assertJournalMutable(s,r.journalId);
   const original = await s.get("journals", r.journalId);
   const j = await journal(
     s,
@@ -1187,6 +1188,12 @@ export async function reverseSettlement(s, id, b) {
         (d.outstandingCurrencyMinor ?? d.outstandingMinor) +
         (a.currencyAmountMinor ?? a.amountMinor),
     });
+  }
+  if (r.advanceId) {
+    const adv = await s.get("advances", r.advanceId);
+    if (adv.availableMinor !== adv.totalMinor)
+      fail("The prepayment from this receipt/payment has been applied; unapply or credit it first", 409);
+    await s.set("advances", adv.id, { status: "REVERSED", availableMinor: 0 });
   }
   for (const w of await s.all("taxWithholdings", { settlementId: r.id }))
     await s.set("taxWithholdings", w.id, {
@@ -1238,8 +1245,10 @@ export async function reverseDocument(s, id, b) {
     "DOCUMENT_REVERSAL",
     d.id,
   );
+  if (d.lines.some((l) => l.stockDeferred && l.dispatchedQuantity4 > 0))
+    fail("Goods were dispatched on a GIN. Raise a credit memo with a physical return instead.", 409);
   for (const l of d.lines)
-    if (l.itemId && (await s.get("items", l.itemId)).itemType === "STOCK") {
+    if (l.itemId && !l.stockDeferred && !["DEBIT_MEMO", "CREDIT_ADJ"].includes(d.docType) && (await s.get("items", l.itemId)).itemType === "STOCK") {
       const cost = await moveStock(
         s,
         l.itemId,
@@ -1306,12 +1315,10 @@ export async function inventoryAdjustment(s, b) {
         [
           {
             accountId: item.inventoryAccountId,
-            subaccountId: item.subaccountId,
             [issue ? "creditMinor" : "debitMinor"]: cost,
           },
           {
             accountId: offset.id,
-            subaccountId: item.subaccountId,
             [issue ? "debitMinor" : "creditMinor"]: cost,
           },
         ],
@@ -1409,8 +1416,15 @@ export async function order(s, b, old) {
     totalMinor: lines.reduce((a, l) => a + l.totalMinor, 0),
     notes: String(b.notes || "").slice(0, 1000),
     status: "DRAFT",
+    warehouseId: b.warehouseId ? Number(b.warehouseId) : old?.warehouseId || null,
+    externalRef: String(b.externalRef || "").slice(0, 80),
+    jobId: await projects.jobRef(s, b.jobId, kind === "PURCHASE" ? "COMMIT" : "SALES"),
+    costCategory: b.costCategory ? String(b.costCategory).toUpperCase() : null,
     editors: [...new Set([...(old?.editors || []), s.userId])],
   };
+  if (!old) row.number = await nextNumber(s, SERIES[kind], { manual: b.number, date: b.date });
+  if (b.requisitionId) row.requisitionId = Number(b.requisitionId);
+  if (b.expectedDate) row.expectedDate = date(b.expectedDate);
   const result = old
     ? await s.set("orders", old.id, row)
     : await s.add("orders", row);
@@ -1435,13 +1449,60 @@ export async function orderAction(s, id, action, b) {
     )
       fail("Independent purchase award approval is required", 409);
     await approved(s, "ORDER", r);
-    return s.set("orders", r.id, { status: "CONFIRMED" });
+    if (r.kind === "PURCHASE") {
+      const limit = (await controls(s)).poApprovalLimitMinor;
+      if (limit != null && r.totalMinor > limit && s.authUser && s.authUser.role !== "ADMIN")
+        fail(`Purchase orders above ${(limit / 100).toLocaleString()} need director (administrator) approval`, 403);
+    }
+    return s.set("orders", r.id, { status: "CONFIRMED", confirmedBy: s.userId });
+  }
+  if (action === "short-close") {
+    if (!["CONFIRMED", "PARTIAL"].includes(r.status) || r.kind !== "PURCHASE")
+      fail("Only a confirmed or partly received purchase order can be short-closed", 409);
+    text(b.reason, "Short-close reason", 500);
+    await s.audit("PURCHASE_ORDER_SHORT_CLOSED", r.id, { reason: b.reason });
+    return s.set("orders", r.id, { status: "SHORT_CLOSED", shortCloseReason: b.reason, shortClosedDate: b.date || today() });
   }
   if (action === "cancel") {
     if (!["DRAFT", "CONFIRMED"].includes(r.status))
       fail("Order is already converted", 409);
     await invalidate(s, "ORDER", r.id);
     return s.set("orders", r.id, { status: "CANCELLED" });
+  }
+  if (action === "invoice") {
+    // Sales order → AR invoice, for all or part of the quantity still to invoice.
+    if (r.kind !== "SALES") fail("Only sales orders are invoiced; convert a quote to an order first", 409);
+    if (r.status === "DRAFT") {
+      await approved(s, "ORDER", r);
+      await s.set("orders", r.id, { status: "CONFIRMED", confirmedBy: s.userId });
+    } else if (!["CONFIRMED", "PARTIALLY_INVOICED", "PARTIAL", "FULFILLED"].includes(r.status))
+      fail("This order cannot be invoiced in its current status", 409);
+    const party = await active(s, "customers", r.partyId);
+    const when = date(b.date || today());
+    const wanted = Array.isArray(b.lines) && b.lines.length ? b.lines : r.lines.map((l, i) => ({ lineIndex: i, quantity: String((l.quantity4 - (l.invoicedQuantity4 || 0)) / 10000) }));
+    const raw = [], map = [];
+    for (const w of wanted) {
+      const i = Number(w.lineIndex), l = r.lines[i];
+      if (!l) fail("Unknown order line");
+      const q = scaled(String(w.quantity || 0));
+      if (!q) continue;
+      if (q < 0 || q > l.quantity4 - (l.invoicedQuantity4 || 0)) fail(`Line ${i + 1}: quantity exceeds what is left to invoice`);
+      raw.push({ itemId: l.itemId, description: l.description, quantity: String(q / 10000), unitPriceMinor: l.unitPriceMinor, discountBasisPoints: l.discountBasisPoints || 0, taxRateId: l.taxRateId, accountId: l.accountId, costCenterId: l.costCenterId });
+      map.push({ i, q });
+    }
+    if (!raw.length) fail("Nothing left to invoice on this order", 409);
+    const inv = await document(s, {
+      kind: "AR_INVOICE", docType: "INVOICE", partyId: r.partyId, currencyCode: r.currencyCode, date: when,
+      dueDate: b.dueDate ? date(b.dueDate) : new Date(Date.parse(when) + (party.termsDays || 0) * 86400000).toISOString().slice(0, 10),
+      warehouseId: b.warehouseId || r.warehouseId || (await s.all("warehouses")).find((w) => w.isActive !== false)?.id,
+      externalRef: r.externalRef || r.number || "", notes: r.notes || "", number: b.number, lines: raw, jobId: r.jobId || undefined,
+    }, null);
+    await s.set("documents", inv.id, { orderId: r.id, orderNumber: r.number || null, lines: inv.lines.map((l, k) => ({ ...l, orderLineIndex: map[k].i })) });
+    const lines = r.lines.map((l, i) => ({ ...l, invoicedQuantity4: (l.invoicedQuantity4 || 0) + map.filter((m) => m.i === i).reduce((n, m) => n + m.q, 0) }));
+    const done = lines.every((l) => l.invoicedQuantity4 >= l.quantity4);
+    await s.set("orders", r.id, { lines, status: done ? "INVOICED" : "PARTIALLY_INVOICED", invoiceIds: [...(r.invoiceIds || []), inv.id] });
+    await s.audit("ORDER_INVOICED", r.id, { invoiceId: inv.id });
+    return b.post ? postDocument(s, inv.id) : s.get("documents", inv.id);
   }
   if (action === "convert") {
     if (r.status === "CONVERTED")
@@ -1499,27 +1560,21 @@ export async function journalDraft(s, b) {
     cr += c;
   }
   if (dr !== cr) fail("Journal is not balanced");
-  const saved = await s.add("expenses", {
+  const headerJob = await projects.jobRef(s, b.jobId);
+  const plTypes = new Map((await s.all("accounts")).map((a) => [a.id, a.accountType]));
+  for (const l of b.lines) if (l.jobId) await projects.jobRef(s, l.jobId);
+  const saved=await s.add("expenses", {
     entityType: "JOURNAL",
     date: b.date,
     memo: text(b.memo, "Memo", 1000),
-    lines: b.lines,
+    jobId: headerJob,
+    lines: b.lines.map((l) => { const pl = ["INCOME", "EXPENSE"].includes(plTypes.get(Number(l.accountId))); const job = l.jobId || (pl ? headerJob : null); return { ...l, ...(job ? { jobId: Number(job) } : {}) }; }),
     status: "DRAFT",
     editors: [s.userId],
   });
-  const refs = await bankReference.journalReferences(
-    s,
-    b.date,
-    b.lines,
-    "MANUAL_JOURNAL",
-    saved.id,
-  );
-  if (refs.length)
-    await s.set("expenses", saved.id, {
-      ...bankReference.referenceFields(refs[0]),
-      bankReferenceIds: refs.map((r) => r.id),
-    });
-  return s.get("expenses", saved.id);
+  const refs=await bankReference.journalReferences(s,b.date,b.lines,"MANUAL_JOURNAL",saved.id);
+  if(refs.length)await s.set('expenses',saved.id,{...bankReference.referenceFields(refs[0]),bankReferenceIds:refs.map(r=>r.id)});
+  return s.get('expenses',saved.id);
 }
 export async function postJournalDraft(s, id) {
   const r = await s.get("expenses", id);
@@ -1549,7 +1604,7 @@ export async function bankDraft(s, b) {
         "Use settlements for AR/AP; choose an expense, income or equity offset here",
       );
   }
-  const saved = await s.add("expenses", {
+  const saved=await s.add("expenses", {
     entityType: "BANK",
     date: b.date,
     bankAccountId: bank.id,
@@ -1564,61 +1619,19 @@ export async function bankDraft(s, b) {
       {
         accountId: target,
         [mode === "DEPOSIT" ? "creditMinor" : "debitMinor"]: amountMinor,
+        ...(b.jobId && mode !== "TRANSFER" ? { jobId: await projects.jobRef(s, b.jobId), costCategory: b.costCategory || null } : {}),
       },
     ],
+    jobId: mode !== "TRANSFER" && b.jobId ? Number(b.jobId) : null,
     status: "DRAFT",
     editors: [s.userId],
   });
-  const sourceRate = await rate(s, bank.currencyCode, b.date);
-  const sourceBase = convert(amountMinor, sourceRate.rate8);
-  let postingLines = saved.lines.map((l) => ({
-    ...l,
-    ...(l.debitMinor
-      ? { debitMinor: sourceBase }
-      : { creditMinor: sourceBase }),
-  }));
-  const bankAmounts = { [bank.id]: amountMinor };
-  if (mode === "TRANSFER") {
-    const other = await s.get("bankAccounts", b.toBankAccountId);
-    const sameCurrency =
-      (other.currencyCode || sourceRate.currencyCode) ===
-      (bank.currencyCode || sourceRate.currencyCode);
-    const targetNative = sameCurrency
-      ? amountMinor
-      : num(b.toAmountMinor, "Destination currency amount", 1);
-    const otherRate = await rate(s, other.currencyCode, b.date);
-    const targetBase = convert(targetNative, otherRate.rate8);
-    postingLines[1] = { accountId: other.glAccountId, debitMinor: targetBase };
-    bankAmounts[other.id] = targetNative;
-    if (targetBase !== sourceBase) {
-      const gain = targetBase > sourceBase;
-      const fx = await account(
-        s,
-        b.fxAccountId || bank.fxAccountId,
-        gain ? "INCOME" : "EXPENSE",
-      );
-      postingLines.push({
-        accountId: fx.id,
-        ...(gain
-          ? { creditMinor: targetBase - sourceBase }
-          : { debitMinor: sourceBase - targetBase }),
-      });
-    }
-  }
-  await s.set("expenses", saved.id, { lines: postingLines, bankAmounts });
-  const refs = await bankReference.journalReferences(
-    s,
-    b.date,
-    postingLines,
-    "BANK_TRANSACTION",
-    saved.id,
-  );
-  if (refs.length)
-    await s.set("expenses", saved.id, {
-      ...bankReference.referenceFields(refs[0]),
-      bankReferenceIds: refs.map((r) => r.id),
-    });
-  return s.get("expenses", saved.id);
+  const sourceRate=await rate(s,bank.currencyCode,b.date);const sourceBase=convert(amountMinor,sourceRate.rate8);let postingLines=saved.lines.map(l=>({...l,...(l.debitMinor?{debitMinor:sourceBase}:{creditMinor:sourceBase})}));const bankAmounts={[bank.id]:amountMinor};
+  if(mode==='TRANSFER'){const other=await s.get('bankAccounts',b.toBankAccountId);const sameCurrency=(other.currencyCode||sourceRate.currencyCode)===(bank.currencyCode||sourceRate.currencyCode);const targetNative=sameCurrency?amountMinor:num(b.toAmountMinor,'Destination currency amount',1);const otherRate=await rate(s,other.currencyCode,b.date);const targetBase=convert(targetNative,otherRate.rate8);postingLines[1]={accountId:other.glAccountId,debitMinor:targetBase};bankAmounts[other.id]=targetNative;if(targetBase!==sourceBase){const gain=targetBase>sourceBase;const fx=await account(s,b.fxAccountId||bank.fxAccountId,gain?'INCOME':'EXPENSE');postingLines.push({accountId:fx.id,...(gain?{creditMinor:targetBase-sourceBase}:{debitMinor:sourceBase-targetBase})});}}
+  await s.set('expenses',saved.id,{lines:postingLines,bankAmounts});
+  const refs=await bankReference.journalReferences(s,b.date,postingLines,"BANK_TRANSACTION",saved.id);
+  if(refs.length)await s.set('expenses',saved.id,{...bankReference.referenceFields(refs[0]),bankReferenceIds:refs.map(r=>r.id)});
+  return s.get('expenses',saved.id);
 }
 export async function bankPost(s, id) {
   const r = await s.get("expenses", id);
@@ -1722,7 +1735,6 @@ export async function approvalRequest(s, b) {
   const type = text(b.entityType, "Entity type"),
     table = {
       DOCUMENT: "documents",
-      MEMO: "memos",
       ORDER: "orders",
       JOURNAL: "expenses",
       BANK: "expenses",
@@ -1935,7 +1947,7 @@ export async function pos(s, b) {
   const customer = await active(s, "customers", b.partyId);
   const d = await document(
     s,
-    { ...b, kind: "AR_INVOICE", dueDate: b.date },
+    { ...b, kind: "AR_INVOICE", docType: "CASH_SALE", dueDate: b.date },
     null,
   );
   const posted = await postDocument(s, d.id);
@@ -1944,8 +1956,10 @@ export async function pos(s, b) {
     partyId: customer.id,
     date: b.date,
     cashAccountId: b.cashAccountId,
+    paymentMethod: b.paymentMethod, bankRef: b.bankRef, reference: b.reference,
     allocations: [{ documentId: posted.id, amountMinor: posted.totalMinor }],
   });
+  await s.set("documents", posted.id, { receiptId: receipt.id });
   await s.add("posSales", {
     kind: "AR_POS",
     sessionId: null,
@@ -1967,8 +1981,7 @@ export async function pos(s, b) {
 export async function report(s, kind, asOf = today()) {
   date(asOf);
   const journals = (await s.all("journals")).filter((j) => j.entryDate <= asOf),
-    accounts = await s.all("accounts"),
-    subaccounts = await s.all("subaccounts");
+    accounts = await s.all("accounts");
   const balances = new Map(
     accounts.map((a) => [
       a.id,
@@ -2038,8 +2051,6 @@ export async function report(s, kind, asOf = today()) {
           memo: j.memo,
           code: balances.get(l.accountId).code,
           name: balances.get(l.accountId).name,
-          subaccount:
-            subaccounts.find((a) => a.id === l.subaccountId)?.code || "",
         })),
       ),
     };

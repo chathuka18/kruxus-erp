@@ -1,28 +1,38 @@
-# Validation — KRUXUS 1.6, 5 December 2026
+# Validation — 2 December 2026
 
-Final target-runtime validation used **Node.js 22.23.5**, matching the package's Node 22.x deployment target.
+## Passed
 
-- **125 automated tests passed, zero failed/skipped**: 109 database-backed tests against a real MongoDB 7.0.24 replica set plus 16 pure grid-query tests. Total time: 54.894 seconds.
-- **40 Chromium browser checkpoints passed**, with no unexpected JavaScript or CSP errors. The production React build and real HTTP Express API were used with an explicitly injected database model. This browser model is separate from the real replica-set backend tests; it does not establish Atlas durability or deployment behavior.
-- TypeScript checking and optimized Vite build passed under Node 22. Excel/PDF bundle-size advisories remain.
-- Production dependency audit: zero known advisories at validation time. The dependency lockfile/install dry-run also passed. No independent penetration-test claim is made.
-- Migration schema 5 was executed twice against a disposable real replica set. Hashes of financial records and user credentials remained unchanged; the schema marker became 5. Your actual database was not accessed.
-- The synthetic 500-line exact-reference matching fixture completed in 6.471 seconds. This does not establish real-bank match accuracy or operator processing time.
+- TypeScript checking and optimized Vite production build.
+- **83 database-backed tests against a real MongoDB 7.0.24 replica set**, including real transactions, rollback, duplicate/stale input, independent approvals, posted-record protection and concurrent different sales competing for stock.
+- Accounting checks cover FIFO/WAC, AR/AP allocations/credits/refunds/advances, GRNI, control reconciliation, FX settlement/revaluation/revalued credits, withholding, counts/reservations/returns, POS mixed tenders/refunds/closing, banking/cheques/plans, assets and fiscal closing.
+- All 19 original catalog dataset endpoints were exercised; selected amounts, historical balances and reconciliation are asserted separately. An endpoint returning data is not proof of every specialized report layout or enrichment field.
+- **30 Chromium 141 browser checkpoints** against the production frontend and real HTTP Express API using an explicitly injected test database model: login, filtering, sorting, Excel/PDF contents, master edits, invoice/receipt posting, universal search, operational report generation, implemented module navigation, partial credit, advance, catalog TB, monthly comparisons and mobile navigation. New browser checks cover report filtering/totals/currency exports, saved defaults after reload, nested AND/OR, hidden filter columns, multi-sort priorities, pagination, exports across all matching pages and money-range filtering. Workspace panels, Favorites, screen filtering, desktop/mobile keyboard navigation, contact search, header type reset, record opening and empty feedback also passed. New visual assertions cover orange header color/height, the release marker, help, panel position, tooltip-labelled icon exports and selected-row highlighting. Desktop grid/workspace and mobile panel renders were inspected. No unexpected JavaScript errors.
+- Production dependency audit: zero known advisories at validation time.
 
-## New financial/control checks
+## Search verification
 
-Independent invoice/bill sequence allocation and failed-request rollback; authorized unused-party deletion and reference protection; defined UOM and movement-unit immutability; invoice/item subaccount propagation; AR and AP partial/excess/unapplied payments and later applications without another bank movement; reversal protection; all four memo posting directions; stale and independent approvals; coexisting invoice/memo approval policies; foreign-currency memo native/base snapshots; structured P&L/ledger agreement; paged/filter/export master scope; cross-module/tenant denials; compact lookups; HTTP-only cookie login, cross-site mutation rejection and logout; malformed contact/bodies rejection; repeatable migration preservation.
+Four new real-database tests cover contact fields, literal punctuation, multi-word and related-record lookup, stable 100-row pagination, invalid inputs, company isolation and permission-filtered reference joins. Search still scans authorized company records in memory; no large-data latency or live Atlas claim is made.
 
-## Browser coverage
+## Grid metadata and financial preservation
 
-Existing login, saved views, nested filters, multi-sort, pagination, exports, search, invoices, receipts, credits/advances, reports, bank matching and closing, desktop/mobile navigation remain covered. New checks exercise separate AP entry/payment, AR debit memo, AP debit adjustment, later receipt allocation, cash sale, default LKR, removal of duplicate search controls, column-local popup, UOM/subaccount/item setup, related workspace report catalogs, structured P&L PDF and cookie/CSP behavior. P&L, column filter, dense grids and desktop/mobile workspace renders were inspected.
+Saved-view tests verify private/shared access, per-user defaults, version conflicts, schema validation and company/screen grants. A posted invoice/journal/stock snapshot is unchanged after saved-view mutations. No tests establish the missing Lakrasa manufacturing, GIN or high-value control workflows; read LAKRASA-REQUIREMENTS-REVIEW.md.
 
-The browser suite checks 40 checkpoints, not every possible button, state or accounting combination. See browser-test-results.json for the exact list. Tests do not access your real Atlas/Vercel accounts or send live email.
+## Environment and boundaries
 
-## Reproduce
+Runtime was Node.js 24.22.3; deployment package targets Node.js 22.x. MongoDB 8 initially aborted under this environment's system/CPU restrictions. MongoDB 7 with Unix sockets disabled started successfully and the integration suite passed. The bundled real test defaults to this verified MongoDB version. This is separate from the model and browser suites; there is no automatic fallback to a test double.
 
-Use Node 22, `npm ci`, then `npm test`. The real suite creates disposable databases; it does not silently fall back to the model. For browser checks install Chromium with `npx playwright install chromium --only-shell`, run `npm run build`, then `KRUXUS_TEST_CSP=1 node test/browser.mjs`. The GitHub workflow supplies these checks on Node 22. Never point a reset/test runner at financial records.
+The final suite contains 83 database-backed tests plus 16 pure grid-query tests, all 99 passing. Earlier model suites also passed during development; final release integrity claims are based on the real replica-set results and the explicit browser-model boundary above.
 
-Before client cutover validate your live configuration, backup restore, customer-bank files, permission assignments, business scenarios and balances. No Atlas/Vercel release, live restore rehearsal, external security/compliance review or sustained multi-client load test has been performed. Read PRODUCTION-READINESS.md and REQUEST-COVERAGE-1.6.md for functional/capacity limits, including native FX wallets, conversion matrices and specialist dimension inheritance.
+No tests connected to your MySQL database, Atlas account or Vercel account. Live Atlas/Vercel deployment, Node.js 22 execution, migrated business-record reconciliation, restore rehearsal, large-data load tests, every report layout and external security/compliance review remain unverified. Read COVERAGE.md before a cutover.
 
-Internal screenshots, downloaded fixtures, credentials, database binaries, backups, dependencies and generated dist files are excluded from the source ZIP.
+Run `npm test` for the replica-set suite. It uses only a disposable test database. For Atlas use `npm run test:atlas -- --reset-test-database` with a dedicated test user/cluster. The Atlas runner resets only kruxus_automated_test. Never run tests against real financial records.
+
+Run `npm run test:browser:install`, then `npm run test:browser` for the Chromium checks. Optional PLAYWRIGHT_CHROMIUM_EXECUTABLE can select a compatible installed browser; the normal path uses Playwright's own headless Chromium.
+
+Internal screenshots, download fixtures, dependencies, generated dist files, transient logs, database binaries, credentials and backups are excluded from the source ZIP.
+
+## Bank release 1.5
+
+Final full suite: 99 passed, zero failed/skipped, real MongoDB replica set (50.996 seconds). The synthetic 500-line exact-reference matching fixture completed in 7.702 seconds. It does not measure real-data match accuracy or a human reconciliation time. 30 browser checkpoints passed with zero JavaScript errors; the two new checkpoints cover statement import/matching and submission/self-approval prevention/PDF download. Desktop bank workspace and mobile navigation screenshots were inspected. TypeScript/Vite build passed with the existing bundle-size advisory; production dependency audit had zero known advisories. No live Atlas, Vercel or email account was accessed. See BANK-SPEC-COVERAGE.md for remaining boundaries.
+
+A final bank-only rerun after the supplier-account matching adjustment also passed all 22 bank tests (19.851 seconds); its 500-line fixture took 6.705 seconds.

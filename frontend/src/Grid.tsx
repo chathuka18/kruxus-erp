@@ -82,7 +82,6 @@ export function inferColumns(rows: Row[], screen: string): Column[] {
     "paymentMethod",
     "totalMinor",
     "outstandingMinor",
-    "paidAppliedMinor",
     "quantity",
     "valueMinor",
   ];
@@ -167,7 +166,7 @@ export function useGrid(
     sort: columns.some((c) => c.key === "id")
       ? [{ field: "id", direction: "desc" }]
       : [],
-    columns: columns.slice(0, 12).map((c) => c.key),
+    columns: columns.slice(0, 16).map((c) => c.key),
     pageSize: 25,
     ...defaults,
   });
@@ -224,7 +223,7 @@ export function useGrid(
     if (columns.length && !state.columns.length && !dirty.current)
       rawSet((s) => ({
         ...s,
-        columns: columns.slice(0, 12).map((c) => c.key),
+        columns: columns.slice(0, 16).map((c) => c.key),
       }));
   }, [columns]);
   const result = useMemo(() => {
@@ -549,9 +548,7 @@ function Modal({
   title,
   children,
   onClose,
-  anchor,
 }: {
-  anchor?: DOMRect;
   title: string;
   children: React.ReactNode;
   onClose: () => void;
@@ -565,13 +562,7 @@ function Modal({
           'button,input,select,textarea,[tabindex="0"]',
         ) || [],
       ).filter((e) => !e.hasAttribute("disabled"));
-    (anchor
-      ? ref.current?.querySelector<HTMLElement>(
-          'input:not([type="checkbox"]),select',
-        )
-      : null
-    )?.focus();
-    if (!ref.current?.contains(document.activeElement)) focusable()[0]?.focus();
+    focusable()[0]?.focus();
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -598,35 +589,14 @@ function Modal({
   }, []);
   return createPortal(
     <div
-      className={
-        anchor
-          ? "grid-modal-backdrop grid-popover-backdrop"
-          : "grid-modal-backdrop"
-      }
+      className="grid-modal-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         ref={ref}
-        className={anchor ? "grid-modal column-filter-popover" : "grid-modal"}
-        style={
-          anchor
-            ? {
-                position: "fixed",
-                left: Math.max(
-                  8,
-                  Math.min(anchor.left, window.innerWidth - 392),
-                ),
-                top: Math.max(
-                  8,
-                  Math.min(anchor.bottom + 4, window.innerHeight - 480),
-                ),
-                width: Math.min(380, window.innerWidth - 16),
-                maxHeight: "min(75vh,470px)",
-              }
-            : undefined
-        }
+        className="grid-modal"
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -1234,19 +1204,17 @@ export function DataGrid({
   actions,
   columns: given,
   gridKey: givenKey,
-  remoteKind,
-  revision,
+  onOpen,
 }: {
   rows: Row[];
   name: string;
   company: Row;
+  onOpen?: (r: Row) => void;
   actions?: (r: Row) => React.ReactNode;
   columns?: Column[];
   gridKey?: string;
-  remoteKind?: string;
-  revision?: number;
 }) {
-  const screen = location.hash.slice(1) || "dashboard",
+  const screen = (location.hash.slice(1) || "dashboard").split("?")[0],
     gridKey = (givenKey || `${screen}:${name}`).slice(0, 160),
     normalized = useMemo(
       () =>
@@ -1261,19 +1229,7 @@ export function DataGrid({
       () => given || inferColumns(normalized, screen),
       [given, normalized, screen],
     ),
-    localGrid = useGrid(normalized, columns, company, gridKey, screen);
-  const [remote, setRemote] = useState<{
-      rows: Row[];
-      total: number;
-      unfilteredTotal: number;
-    }>({ rows: [], total: 0, unfilteredTotal: 0 }),
-    [remoteError, setRemoteError] = useState(""),
-    [remoteBusy, setRemoteBusy] = useState(false);
-  const grid = {
-    ...localGrid,
-    rows: remoteKind ? remote.rows : localGrid.rows,
-    error: remoteKind ? remoteError : localGrid.error,
-  };
+    grid = useGrid(normalized, columns, company, gridKey, screen);
   const [inline, setInline] = useState(false),
     [page, setPage] = useState(1),
     [selectedRow, setSelectedRow] = useState<string | null>(null),
@@ -1283,45 +1239,14 @@ export function DataGrid({
   const visible = grid.state.columns
       .map((k) => columns.find((c) => c.key === k))
       .filter(Boolean) as Column[],
-    keys = visible.length ? visible : columns.slice(0, 12),
-    pages = Math.max(
-      1,
-      Math.ceil(
-        (remoteKind ? remote.total : grid.rows.length) / grid.state.pageSize,
-      ),
-    ),
+    keys = visible.length ? visible : columns.slice(0, 16),
+    pages = Math.max(1, Math.ceil(grid.rows.length / grid.state.pageSize)),
     currentPage = Math.min(page, pages);
   useEffect(() => setPage(1), [grid.state]);
-  useEffect(() => {
-    if (!remoteKind) return;
-    let active = true;
-    setRemoteBusy(true);
-    const handle = setTimeout(async () => {
-      try {
-        const r = await api(
-          `/masters/${remoteKind}/grid?companyId=${company.id}&offset=${(page - 1) * grid.state.pageSize}&limit=${grid.state.pageSize}&state=${encodeURIComponent(JSON.stringify(grid.state))}`,
-        );
-        if (active) {
-          setRemote(r);
-          setRemoteError("");
-        }
-      } catch (e: any) {
-        if (active) setRemoteError(e.message);
-      } finally {
-        if (active) setRemoteBusy(false);
-      }
-    }, 180);
-    return () => {
-      active = false;
-      clearTimeout(handle);
-    };
-  }, [remoteKind, company.id, grid.state, page, revision]);
-  const pageRows = remoteKind
-    ? remote.rows
-    : grid.rows.slice(
-        (currentPage - 1) * grid.state.pageSize,
-        currentPage * grid.state.pageSize,
-      );
+  const pageRows = grid.rows.slice(
+    (currentPage - 1) * grid.state.pageSize,
+    currentPage * grid.state.pageSize,
+  );
   const filterCell = (r: Row, c: Column) => {
     let value = r[c.key];
     if (c.type === "money" && value != null)
@@ -1344,7 +1269,7 @@ export function DataGrid({
     setBusy(true);
     setDownloadError("");
     try {
-      let source = all
+      const source = all
         ? queryRows(
             normalized,
             { ...grid.state, search: "", quick: [], advanced: null },
@@ -1352,19 +1277,6 @@ export function DataGrid({
             day(),
           )
         : grid.rows;
-      if (remoteKind) {
-        const state = all
-          ? { ...grid.state, search: "", quick: [], advanced: null }
-          : grid.state;
-        const result = await api(
-          `/masters/${remoteKind}/grid?companyId=${company.id}&offset=0&limit=20000&state=${encodeURIComponent(JSON.stringify(state))}`,
-        );
-        if (result.total > 20000)
-          throw Error(
-            "Narrow the filters to 20,000 matching records or fewer for one export.",
-          );
-        source = result.rows;
-      }
       await (format === "pdf" ? pdf : excel)(
         source,
         keys.map((c) => c.key),
@@ -1414,14 +1326,13 @@ export function DataGrid({
           </select>
         </label>
       </div>
-      {remoteBusy && <p role="status">Loading matching records…</p>}
       {downloadError && <p role="alert">{downloadError}</p>}
       <div className="table-scroll">
         <table className="data-table" aria-label={name}>
           <thead>
             <tr>
               {keys.map((c) => (
-                <GridColumnHeader key={c.key} column={c} grid={grid} />
+                <GridColumnHeader key={c.key} column={c} grid={grid} rows={normalized} company={company} />
               ))}
               {actions && <th>Actions</th>}
             </tr>
@@ -1471,8 +1382,10 @@ export function DataGrid({
                 key={`${r.id ?? "row"}:${i}`}
                 aria-selected={selectedRow === `${r.id ?? "row"}:${i}`}
                 onClick={() => setSelectedRow(`${r.id ?? "row"}:${i}`)}
+                onDoubleClick={() => onOpen?.(r)}
+                className={onOpen ? "openable" : undefined}
               >
-                {keys.map((c) => (
+                {keys.map((c, ci) => (
                   <td
                     key={c.key}
                     tabIndex={0}
@@ -1487,8 +1400,11 @@ export function DataGrid({
                       }
                     }}
                     title="Right-click or press Shift+F to filter by this value"
+                    className={c.type === "money" || c.type === "number" ? "num" : undefined}
                   >
-                    {formatValue(r, c, company)}
+                    {onOpen && ci === 0 ? (
+                      <button type="button" className="cell-link" onClick={(e) => { e.stopPropagation(); onOpen(r); }}>{formatValue(r, c, company) || "Open"}</button>
+                    ) : formatValue(r, c, company)}
                   </td>
                 ))}
                 {actions && (
@@ -1501,7 +1417,7 @@ export function DataGrid({
             {!pageRows.length && (
               <tr>
                 <td colSpan={keys.length + (actions ? 1 : 0)}>
-                  {remoteBusy?"Loading matching records…":grid.error
+                  {grid.error
                     ? "Correct the filter conditions above."
                     : "No records match this view."}
                 </td>
@@ -1512,8 +1428,7 @@ export function DataGrid({
       </div>
       <div className="grid-pagination">
         <span className="grid-range" role="status">
-          {remoteKind ? remote.total : grid.rows.length} of{" "}
-          {remoteKind ? remote.unfilteredTotal : normalized.length} records
+          {grid.rows.length} of {normalized.length} records
         </span>
         <button
           type="button"
@@ -1572,143 +1487,110 @@ export function DataGrid({
 export function GridColumnHeader({
   column: c,
   grid,
+  rows = [],
+  company,
 }: {
   column: Column;
   grid: GridModel;
+  rows?: Row[];
+  company?: Row;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
+  // Acumatica-style column menu: opens under the header, filters live as you type
+  // or tick values, no Apply step. Escape or a click outside closes it.
   const [open, setOpen] = useState(false),
-    [draft, setDraft] = useState<Rule>(newRule(c)),
-    [error, setError] = useState("");
+    [find, setFind] = useState(""),
+    [pos, setPos] = useState({ top: 0, left: 0 });
+  const ref = useRef<HTMLButtonElement>(null), pop = useRef<HTMLDivElement>(null);
   const index = grid.state.sort.findIndex((s) => s.field === c.key),
     sort = grid.state.sort[index],
-    active = grid.state.quick.some((r) => r.field === c.key);
-  const applySort = (direction: "asc" | "desc") => {
-    grid.setState({ ...grid.state, sort: [{ field: c.key, direction }] });
-    setOpen(false);
+    rule = grid.state.quick.find((r) => r.field === c.key),
+    active = !!rule;
+  const setRule = (next: Rule | null) =>
+    grid.setState({
+      ...grid.state,
+      quick: [...grid.state.quick.filter((r) => r.field !== c.key), ...(next ? [next] : [])],
+    });
+  const applySort = (direction: "asc" | "desc" | null) => {
+    grid.setState({ ...grid.state, sort: direction ? [{ field: c.key, direction }] : grid.state.sort.filter((s) => s.field !== c.key) });
   };
+  const listable = c.type === "text" || c.type === "boolean";
+  const values = useMemo(() => {
+    if (!open || !listable) return [] as string[];
+    const set = new Set<string>();
+    for (const r of rows) { const v = r[c.key]; if (v != null && v !== "") set.add(c.type === "boolean" ? (v ? "Yes" : "No") : String(v)); if (set.size > 400) break; }
+    return [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [open, rows, c.key]);
+  const selected: string[] | null = rule?.op === "in" ? String(rule.value).split(";").map((x) => x.trim()).filter(Boolean) : null;
+  const toggleValue = (v: string, on: boolean) => {
+    const base = selected ?? values;
+    const next = on ? [...new Set([...base, v])] : base.filter((x) => x !== v);
+    if (next.length === values.length) setRule(null);
+    else if (!next.length) setRule({ type: "rule", field: c.key, op: "in", value: "\u2205" });
+    else setRule({ type: "rule", field: c.key, op: "in", value: next.join(";") });
+  };
+  const textValue = rule && rule.op !== "in" ? String(rule.value ?? "") : "";
+  const ops = c.type === "text" ? ["contains", "startsWith", "equals", "notContains"] : c.type === "date" ? ["equals", "gte", "lte", "thisMonth", "lastMonth", "today"] : c.type === "boolean" ? ["equals"] : ["equals", "gt", "gte", "lt", "lte"];
+  const [op, setOp] = useState(ops[0]);
+  useEffect(() => { if (rule && rule.op !== "in") setOp(rule.op); }, [open]);
+  const live = (value: string, operator = op) => {
+    if (NO_VALUE.has(operator)) { setRule({ type: "rule", field: c.key, op: operator, value: "" }); return; }
+    if (!String(value).trim()) { setRule(null); return; }
+    const next: Rule = { type: "rule", field: c.key, op: operator, value };
+    try { queryRows([], { ...grid.state, quick: [...grid.state.quick.filter((r) => r.field !== c.key), next] }, grid.columns, day()); setRule(next); } catch { /* keep typing */ }
+  };
+  useEffect(() => {
+    if (!open) return;
+    const r = ref.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.bottom + 4, left: Math.min(r.left, window.innerWidth - 300) });
+    const close = (e: MouseEvent) => { if (!pop.current?.contains(e.target as Node) && !ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); ref.current?.focus(); } };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    setTimeout(() => pop.current?.querySelector<HTMLInputElement>("input")?.focus(), 0);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [open]);
   return (
     <th
-      aria-sort={
-        index === 0
-          ? sort.direction === "asc"
-            ? "ascending"
-            : "descending"
-          : "none"
-      }
-      className={active ? "grid-filtered-column" : ""}
+      aria-sort={index === 0 ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
+      className={(active ? "grid-filtered-column " : "") + (c.type === "money" || c.type === "number" ? "num" : "")}
       draggable
       onDragStart={(e) => e.dataTransfer.setData("text/kruxus-column", c.key)}
     >
-      <button
-        type="button"
-        ref={trigger}
-        className="sort-button"
-        aria-label={`${c.label} column menu`}
-        onClick={() => {
-          setDraft(
-            structuredClone(
-              grid.state.quick.find((r) => r.field === c.key) || newRule(c),
-            ),
-          );
-          setError("");
-          setOpen(true);
-        }}
-      >
-        {c.label}{" "}
-        {sort
-          ? (sort.direction === "asc" ? "↑" : "↓") +
-            (grid.state.sort.length > 1 ? String(index + 1) : "")
-          : "↕"}
-        {active ? " •" : ""}
+      <button ref={ref} type="button" className="sort-button" aria-haspopup="dialog" aria-expanded={open} aria-label={`${c.label} column menu`} onClick={() => setOpen(!open)}>
+        {c.label}
+        <span className="col-indicators">{sort ? (sort.direction === "asc" ? " ▲" : " ▼") : ""}{active ? " ⧩" : ""}</span>
       </button>
-      {open && (
-        <Modal
-          anchor={trigger.current?.getBoundingClientRect()}
-          title={`Sort and filter ${c.label}`}
-          onClose={() => setOpen(false)}
-        >
-          <div className="record-toolbar">
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => applySort("asc")}
-            >
-              Sort Ascending
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => applySort("desc")}
-            >
-              Sort Descending
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => {
-                grid.setState({
-                  ...grid.state,
-                  sort: grid.state.sort.filter((s) => s.field !== c.key),
-                });
-                setOpen(false);
-              }}
-            >
-              Clear sort
-            </button>
+      {open && createPortal(
+        <div ref={pop} className="col-menu" role="dialog" aria-label={`Sort and filter ${c.label}`} style={{ top: pos.top, left: pos.left }}>
+          <button type="button" className={sort?.direction === "asc" ? "on" : ""} onClick={() => applySort("asc")}>▲ Sort ascending</button>
+          <button type="button" className={sort?.direction === "desc" ? "on" : ""} onClick={() => applySort("desc")}>▼ Sort descending</button>
+          {sort && <button type="button" onClick={() => applySort(null)}>Clear sort</button>}
+          <div className="col-menu-sep" />
+          <div className="col-menu-filter">
+            <select aria-label={`${c.label} condition`} value={op} onChange={(e) => { setOp(e.target.value); live(textValue, e.target.value); }}>
+              {ops.map((o) => <option key={o} value={o}>{OP_LABEL[o as keyof typeof OP_LABEL]}</option>)}
+            </select>
+            {!NO_VALUE.has(op) && (c.type === "boolean"
+              ? <select aria-label={`Filter ${c.label}`} value={textValue} onChange={(e) => live(e.target.value)}><option value="">Any</option><option value="true">Yes</option><option value="false">No</option></select>
+              : <input aria-label={`Filter ${c.label}`} type={c.type === "date" ? "date" : "text"} inputMode={c.type === "money" || c.type === "number" ? "decimal" : undefined} placeholder={c.type === "text" ? "Type to filter…" : "Value"} value={textValue} onChange={(e) => live(e.target.value)} />)}
           </div>
-          <RuleEditor
-            rule={draft}
-            columns={[c]}
-            prefix="Column filter"
-            onChange={setDraft}
-          />
-          {error && <p role="alert">{error}</p>}
-          <div className="record-toolbar">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                const state = {
-                  ...grid.state,
-                  quick: [
-                    ...grid.state.quick.filter((r) => r.field !== c.key),
-                    draft,
-                  ],
-                };
-                try {
-                  queryRows([], state, grid.columns, day());
-                  grid.setState(state);
-                  setOpen(false);
-                } catch (e: any) {
-                  setError(e.message);
-                }
-              }}
-            >
-              Apply
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => {
-                grid.setState({
-                  ...grid.state,
-                  quick: grid.state.quick.filter((r) => r.field !== c.key),
-                });
-                setOpen(false);
-              }}
-            >
-              Clear Filter
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => setOpen(false)}
-            >
-              Cancel
-            </button>
+          {listable && values.length > 0 && c.type === "text" && (
+            <div className="col-menu-values">
+              {values.length > 8 && <input aria-label={`Find ${c.label} values`} placeholder="Find values…" value={find} onChange={(e) => setFind(e.target.value)} />}
+              <label><input type="checkbox" checked={!selected} onChange={(e) => setRule(e.target.checked ? null : { type: "rule", field: c.key, op: "in", value: "\u2205" })} /> (Select all)</label>
+              <div className="col-menu-list">
+                {values.filter((v) => v.toLowerCase().includes(find.toLowerCase())).slice(0, 200).map((v) => (
+                  <label key={v}><input type="checkbox" checked={!selected || selected.includes(v)} onChange={(e) => toggleValue(v, e.target.checked)} /> {v}</label>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="col-menu-foot">
+            <button type="button" disabled={!active} onClick={() => setRule(null)}>Clear filter</button>
+            <button type="button" onClick={() => setOpen(false)}>Close</button>
           </div>
-        </Modal>
+        </div>,
+        document.body,
       )}
     </th>
   );

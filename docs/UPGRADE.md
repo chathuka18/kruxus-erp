@@ -1,8 +1,15 @@
-# Release 1.6 upgrade
-
-Follow UPDATE-1.6-GUIDE.md for the current release. Back up, preserve MERN .env/database/JWT secret, run npm ci and npm run migrate (schema 5). Do not reseed/reset existing records. New browser sessions use HTTP-only cookies; production requires HTTPS.
-
 # Keep existing data safe
+
+## Upgrading to KRUXUS 1.6.0 (from any earlier MERN release)
+
+1. `npm run backup` in your current folder; keep the backup and `.env` private.
+2. Extract 1.6 into a new folder, copy the same `.env` (same `MONGODB_URI`, `MONGODB_DB`, `JWT_SECRET`).
+3. `npm ci`, then `npm run migrate`: it verifies indexes and, per company, adds sub-accounts (1210–1250), statement lines, units of measure, currencies, RM/WIP/FG/HV stores and control settings. Posted records are never rewritten and it is safe to run twice. If you skip it, the first administrator login runs the same upgrade.
+4. Start (`npm run dev` + `npm run frontend`) or redeploy to Vercel with the unchanged environment variables.
+5. Check balances in Finance › Financial statements (trial balance must show "Balanced") and review Administration › Control settings.
+
+Details: [RELEASE-1.6.md](RELEASE-1.6.md).
+
 
 ## If your current application uses Spring Boot/MySQL
 

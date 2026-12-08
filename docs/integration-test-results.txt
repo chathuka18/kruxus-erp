@@ -1,782 +1,113 @@
 npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
-(node:20) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-(Use `node --trace-warnings ...` to show where the warning was created)
-TAP version 13
-# (node:27) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: auth rejects invalid passwords and unauthenticated access
-ok 1 - auth rejects invalid passwords and unauthenticated access
-  ---
-  duration_ms: 2516.695218
-  type: 'test'
-  ...
-# Subtest: company setup and masters validate scoped references
-ok 2 - company setup and masters validate scoped references
-  ---
-  duration_ms: 192.618659
-  type: 'test'
-  ...
-# Subtest: opening stock and AP posting create balanced FIFO inventory
-ok 3 - opening stock and AP posting create balanced FIFO inventory
-  ---
-  duration_ms: 151.796231
-  type: 'test'
-  ...
-# Subtest: AR invoice posts FIFO cost and allocated receipt updates subledger
-ok 4 - AR invoice posts FIFO cost and allocated receipt updates subledger
-  ---
-  duration_ms: 158.730151
-  type: 'test'
-  ...
-# Subtest: failed stock posting rolls back journal, stock and document changes
-ok 5 - failed stock posting rolls back journal, stock and document changes
-  ---
-  duration_ms: 68.815195
-  type: 'test'
-  ...
-# Subtest: retry returns same receipt and different input with same key conflicts
-ok 6 - retry returns same receipt and different input with same key conflicts
-  ---
-  duration_ms: 60.64229
-  type: 'test'
-  ...
-# Subtest: draft edit retains ID and blocks stale and posted edits
-ok 7 - draft edit retains ID and blocks stale and posted edits
-  ---
-  duration_ms: 88.071612
-  type: 'test'
-  ...
-# Subtest: over-allocation and cross-company references are rejected
-ok 8 - over-allocation and cross-company references are rejected
-  ---
-  duration_ms: 21.373654
-  type: 'test'
-  ...
-# Subtest: trial balance, balance sheet and control reconciliations balance
-ok 9 - trial balance, balance sheet and control reconciliations balance
-  ---
-  duration_ms: 55.326365
-  type: 'test'
-  ...
-# Subtest: tax inclusive and exclusive rounding is reflected in reports
-ok 10 - tax inclusive and exclusive rounding is reflected in reports
-  ---
-  duration_ms: 74.91413
-  type: 'test'
-  ...
-# Subtest: read-only staff cannot mutate and scoped search does not leak modules
-ok 11 - read-only staff cannot mutate and scoped search does not leak modules
-  ---
-  duration_ms: 815.752336
-  type: 'test'
-  ...
-# Subtest: AP payment reversal restores outstanding without erasing journal history
-ok 12 - AP payment reversal restores outstanding without erasing journal history
-  ---
-  duration_ms: 145.721491
-  type: 'test'
-  ...
-# Subtest: search and all implemented reports return valid data
-ok 13 - search and all implemented reports return valid data
-  ---
-  duration_ms: 177.537186
-  type: 'test'
-  ...
-# Subtest: same request arriving twice is deduplicated
-ok 14 - same request arriving twice is deduplicated
-  ---
-  duration_ms: 55.017033
-  type: 'test'
-  ...
-# Subtest: independent approval is required and an edit invalidates the prior decision
-ok 15 - independent approval is required and an edit invalidates the prior decision
-  ---
-  duration_ms: 1095.856196
-  type: 'test'
-  ...
-# Subtest: stock transfer preserves quantity and cost across warehouses
-ok 16 - stock transfer preserves quantity and cost across warehouses
-  ---
-  duration_ms: 48.951633
-  type: 'test'
-  ...
-# Subtest: ordinary order conversion preserves a draft and does not issue stock
-ok 17 - ordinary order conversion preserves a draft and does not issue stock
-  ---
-  duration_ms: 68.727097
-  type: 'test'
-  ...
-# Subtest: bank matching and reconciliation protect completed dates
-ok 18 - bank matching and reconciliation protect completed dates
-  ---
-  duration_ms: 907.17526
-  type: 'test'
-  ...
-# Subtest: fixed asset capitalization and depreciation do not run twice for the same month
-ok 19 - fixed asset capitalization and depreciation do not run twice for the same month
-  ---
-  duration_ms: 91.716876
-  type: 'test'
-  ...
-# Subtest: recurring journals and deferred recognition reject duplicate periods
-ok 20 - recurring journals and deferred recognition reject duplicate periods
-  ---
-  duration_ms: 111.961262
-  type: 'test'
-  ...
-# Subtest: RFQ selection creates a draft PO tied to its supplier quotation
-ok 21 - RFQ selection creates a draft PO tied to its supplier quotation
-  ---
-  duration_ms: 113.306895
-  type: 'test'
-  ...
-# Subtest: repair intake requires approval before issuing stock
-ok 22 - repair intake requires approval before issuing stock
-  ---
-  duration_ms: 105.261624
-  type: 'test'
-  ...
-# Subtest: repair parts, independent QC, invoicing and paid handover reconcile WIP
-ok 23 - repair parts, independent QC, invoicing and paid handover reconcile WIP
-  ---
-  duration_ms: 1056.313402
-  type: 'test'
-  ...
-# Subtest: historical AR/AP reconciliation uses balances at the requested date
-ok 24 - historical AR/AP reconciliation uses balances at the requested date
-  ---
-  duration_ms: 22.504146
-  type: 'test'
-  ...
-# (node:140) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: AR payments reject missing refs, normalise accepted variants and rollback failures
-ok 25 - AR payments reject missing refs, normalise accepted variants and rollback failures
-  ---
-  duration_ms: 3261.416447
-  type: 'test'
-  ...
-# Subtest: bank drafts and manual bank journals require refs at save
-ok 26 - bank drafts and manual bank journals require refs at save
-  ---
-  duration_ms: 90.075969
-  type: 'test'
-  ...
-# Subtest: duplicate ref+bank+amount is blocked and supervisor reason retained
-ok 27 - duplicate ref+bank+amount is blocked and supervisor reason retained
-  ---
-  duration_ms: 146.144021
-  type: 'test'
-  ...
-# Subtest: CSV import preview, duplicates, original retention and balance control
-ok 28 - CSV import preview, duplicates, original retention and balance control
-  ---
-  duration_ms: 160.102722
-  type: 'test'
-  ...
-# Subtest: row errors remain explicit and valid rows need confirmation
-ok 29 - row errors remain explicit and valid rows need confirmation
-  ---
-  duration_ms: 108.57116
-  type: 'test'
-  ...
-# Subtest: exact reference matching is automatic and amount-only ambiguity remains suggested
-ok 30 - exact reference matching is automatic and amount-only ambiguity remains suggested
-  ---
-  duration_ms: 375.928148
-  type: 'test'
-  ...
-# Subtest: tolerance difference posts bank charges and reconciles net bank amount
-ok 31 - tolerance difference posts bank charges and reconciles net bank amount
-  ---
-  duration_ms: 206.850654
-  type: 'test'
-  ...
-# Subtest: one deposit groups three receipts by shared slip without reusing items
-ok 32 - one deposit groups three receipts by shared slip without reusing items
-  ---
-  duration_ms: 318.291402
-  type: 'test'
-  ...
-# Subtest: create receipt from statement posts and matches atomically
-ok 33 - create receipt from statement posts and matches atomically
-  ---
-  duration_ms: 269.793269
-  type: 'test'
-  ...
-# Subtest: second-person close snapshots reports and locks original payment reversal
-ok 34 - second-person close snapshots reports and locks original payment reversal
-  ---
-  duration_ms: 374.270743
-  type: 'test'
-  ...
-# Subtest: difference blocks submission and unused imports can be undone
-ok 35 - difference blocks submission and unused imports can be undone
-  ---
-  duration_ms: 160.531946
-  type: 'test'
-  ...
-# Subtest: CAMT XML and MT940 parse balances and reject DTD
-ok 36 - CAMT XML and MT940 parse balances and reject DTD
-  ---
-  duration_ms: 80.115807
-  type: 'test'
-  ...
-# Subtest: issued cheques use unused book leaves and cleared cheque matches by number
-ok 37 - issued cheques use unused book leaves and cleared cheque matches by number
-  ---
-  duration_ms: 231.72773
-  type: 'test'
-  ...
-# Subtest: foreign-currency bank amounts reconcile in bank currency while GL is in base
-ok 38 - foreign-currency bank amounts reconcile in bank currency while GL is in base
-  ---
-  duration_ms: 194.685077
-  type: 'test'
-  ...
-# Subtest: split clearing proposes and manually matches two bank lines to one ERP item
-ok 39 - split clearing proposes and manually matches two bank lines to one ERP item
-  ---
-  duration_ms: 213.779345
-  type: 'test'
-  ...
-# Subtest: unmatching a tolerance match reverses its charge adjustment
-ok 40 - unmatching a tolerance match reverses its charge adjustment
-  ---
-  duration_ms: 231.84759
-  type: 'test'
-  ...
-# Subtest: auto-post charge rules create one entry; unidentified receipt resolves without second bank movement
-ok 41 - auto-post charge rules create one entry; unidentified receipt resolves without second bank movement
-  ---
-  duration_ms: 347.204849
-  type: 'test'
-  ...
-# Subtest: Excel import and signed amounts use saved mappings
-ok 42 - Excel import and signed amounts use saved mappings
-  ---
-  duration_ms: 140.93367
-  type: 'test'
-  ...
-# Subtest: read-only banking user cannot mutate, approve, or see other company
-ok 43 - read-only banking user cannot mutate, approve, or see other company
-  ---
-  duration_ms: 980.862133
-  type: 'test'
-  ...
-# Subtest: concurrent manual matches cannot consume one ERP item twice
-ok 44 - concurrent manual matches cannot consume one ERP item twice
-  ---
-  duration_ms: 273.469595
-  type: 'test'
-  ...
-# Subtest: changed reconciliation requires resubmission and latest reopening unlocks matching
-ok 45 - changed reconciliation requires resubmission and latest reopening unlocks matching
-  ---
-  duration_ms: 578.058927
-  type: 'test'
-  ...
-# BANK_500_LINE_MS 6471
-# Subtest: 500-line exact-reference batch matches without ambiguity or reuse
-ok 46 - 500-line exact-reference batch matches without ambiguity or reuse
-  ---
-  duration_ms: 8282.234237
-  type: 'test'
-  ...
-# (node:254) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: independent invoice/bill sequences are consecutive and failed drafts do not consume numbers
-ok 47 - independent invoice/bill sequences are consecutive and failed drafts do not consume numbers
-  ---
-  duration_ms: 2286.7174
-  type: 'test'
-  ...
-# Subtest: administrator can delete only unused parties and tombstones are excluded from reads and search
-ok 48 - administrator can delete only unused parties and tombstones are excluded from reads and search
-  ---
-  duration_ms: 102.561712
-  type: 'test'
-  ...
-# Subtest: staff with Sales write cannot delete a customer
-ok 49 - staff with Sales write cannot delete a customer
-  ---
-  duration_ms: 859.632558
-  type: 'test'
-  ...
-# Subtest: defined weight units validate item creation and cannot change after stock moves
-ok 50 - defined weight units validate item creation and cannot change after stock moves
-  ---
-  duration_ms: 97.419129
-  type: 'test'
-  ...
-# Subtest: subaccount travels from item through invoice, inventory/COGS and general-ledger output
-ok 51 - subaccount travels from item through invoice, inventory/COGS and general-ledger output
-  ---
-  duration_ms: 167.566926
-  type: 'test'
-  ...
-# Subtest: AR partial receipt/payment stores excess as unapplied and allocates later without another bank movement
-ok 52 - AR partial receipt/payment stores excess as unapplied and allocates later without another bank movement
-  ---
-  duration_ms: 228.11648
-  type: 'test'
-  ...
-# Subtest: AP partial receipt/payment stores excess as unapplied and allocates later without another bank movement
-ok 53 - AP partial receipt/payment stores excess as unapplied and allocates later without another bank movement
-  ---
-  duration_ms: 217.159784
-  type: 'test'
-  ...
-# Subtest: fully unapplied receipt can be reversed and its advance becomes unavailable
-ok 54 - fully unapplied receipt can be reversed and its advance becomes unavailable
-  ---
-  duration_ms: 85.733629
-  type: 'test'
-  ...
-# Subtest: receipt rejects over-allocation and allocations across customers or AR/AP with complete rollback
-ok 55 - receipt rejects over-allocation and allocations across customers or AR/AP with complete rollback
-  ---
-  duration_ms: 138.365345
-  type: 'test'
-  ...
-# Subtest: AR_CREDIT_MEMO draft/post lifecycle, linked document and correct control direction
-ok 56 - AR_CREDIT_MEMO draft/post lifecycle, linked document and correct control direction
-  ---
-  duration_ms: 148.176149
-  type: 'test'
-  ...
-# Subtest: AP_DEBIT_MEMO draft/post lifecycle, linked document and correct control direction
-ok 57 - AP_DEBIT_MEMO draft/post lifecycle, linked document and correct control direction
-  ---
-  duration_ms: 140.086667
-  type: 'test'
-  ...
-# Subtest: AR_DEBIT_MEMO draft/post lifecycle, linked document and correct control direction
-ok 58 - AR_DEBIT_MEMO draft/post lifecycle, linked document and correct control direction
-  ---
-  duration_ms: 150.990673
-  type: 'test'
-  ...
-# Subtest: AP_CREDIT_MEMO draft/post lifecycle, linked document and correct control direction
-ok 59 - AP_CREDIT_MEMO draft/post lifecycle, linked document and correct control direction
-  ---
-  duration_ms: 154.618102
-  type: 'test'
-  ...
-# Subtest: memo void does not touch ledger; invalid cross-party memo is rejected
-ok 60 - memo void does not touch ledger; invalid cross-party memo is rejected
-  ---
-  duration_ms: 111.701896
-  type: 'test'
-  ...
-# Subtest: P&L statement subtotals reconcile to ledger net profit
-ok 61 - P&L statement subtotals reconcile to ledger net profit
-  ---
-  duration_ms: 7.057436
-  type: 'test'
-  ...
-# Subtest: master pagination uses stable code order and literal search
-ok 62 - master pagination uses stable code order and literal search
-  ---
-  duration_ms: 33.21213
-  type: 'test'
-  ...
-# Subtest: paged master grid preserves grouped filters, stable sorting, counts and export scope
-ok 63 - paged master grid preserves grouped filters, stable sorting, counts and export scope
-  ---
-  duration_ms: 30.330502
-  type: 'test'
-  ...
-# Subtest: compact workspace bounds party payload but remote lookup retrieves a customer outside it
-ok 64 - compact workspace bounds party payload but remote lookup retrieves a customer outside it
-  ---
-  duration_ms: 187.259076
-  type: 'test'
-  ...
-# Subtest: Sales-only clerk cannot create an AP credit or access supplier grid
-ok 65 - Sales-only clerk cannot create an AP credit or access supplier grid
-  ---
-  duration_ms: 467.816418
-  type: 'test'
-  ...
-# Subtest: foreign credit memo preserves native and base totals in drafts and posted print snapshots
-ok 66 - foreign credit memo preserves native and base totals in drafts and posted print snapshots
-  ---
-  duration_ms: 135.073387
-  type: 'test'
-  ...
-# Subtest: memo approval policy blocks release until independent approval and edits invalidate the old approval
-ok 67 - memo approval policy blocks release until independent approval and edits invalidate the old approval
-  ---
-  duration_ms: 975.008942
-  type: 'test'
-  ...
-# Subtest: explicit delete authority grants unused-party deletion without administrator privileges
-ok 68 - explicit delete authority grants unused-party deletion without administrator privileges
-  ---
-  duration_ms: 897.563531
-  type: 'test'
-  ...
-# Subtest: browser-only login issues an HTTP-only cookie, rejects cross-site writes and logout revokes it
-ok 69 - browser-only login issues an HTTP-only cookie, rejects cross-site writes and logout revokes it
-  ---
-  duration_ms: 412.122918
-  type: 'test'
-  ...
-# Subtest: an approved increasing memo posts once when both invoice and memo approval policies exist
-ok 70 - an approved increasing memo posts once when both invoice and memo approval policies exist
-  ---
-  duration_ms: 523.548132
-  type: 'test'
-  ...
-# Subtest: malformed bodies and contact-field objects are rejected before persisting master data
-ok 71 - malformed bodies and contact-field objects are rejected before persisting master data
-  ---
-  duration_ms: 27.619524
-  type: 'test'
-  ...
-# (node:360) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# (node:374) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: schema migration is repeatable and leaves financial records and user credentials unchanged
-ok 72 - schema migration is repeatable and leaves financial records and user credentials unchanged
-  ---
-  duration_ms: 686.837926
-  type: 'test'
-  ...
-# (node:395) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: partial physical AR credits use original FIFO cost and reject excess quantity
-ok 73 - partial physical AR credits use original FIFO cost and reject excess quantity
-  ---
-  duration_ms: 3019.352393
-  type: 'test'
-  ...
-# Subtest: paid invoice credit can be partly refunded and allocated without over-use
-ok 74 - paid invoice credit can be partly refunded and allocated without over-use
-  ---
-  duration_ms: 324.091131
-  type: 'test'
-  ...
-# Subtest: AR/AP advances use separate controls and applications respect remaining funds
-ok 75 - AR/AP advances use separate controls and applications respect remaining funds
-  ---
-  duration_ms: 349.352641
-  type: 'test'
-  ...
-# Subtest: partial deliveries cannot be duplicated and invoice posting does not duplicate stock
-ok 76 - partial deliveries cannot be duplicated and invoice posting does not duplicate stock
-  ---
-  duration_ms: 201.22241
-  type: 'test'
-  ...
-# Subtest: goods receipt posts GRNI and linked bill clears GRNI once
-ok 77 - goods receipt posts GRNI and linked bill clears GRNI once
-  ---
-  duration_ms: 224.847811
-  type: 'test'
-  ...
-# Subtest: POS mixed tenders are atomic and session closing reconciles cash
-ok 78 - POS mixed tenders are atomic and session closing reconciles cash
-  ---
-  duration_ms: 262.51972
-  type: 'test'
-  ...
-# Subtest: stock counts require independent approval and reject stock changed since counting
-ok 79 - stock counts require independent approval and reject stock changed since counting
-  ---
-  duration_ms: 181.913635
-  type: 'test'
-  ...
-# Subtest: asset disposal removes cost and accumulated depreciation and recognizes loss
-ok 80 - asset disposal removes cost and accumulated depreciation and recognizes loss
-  ---
-  duration_ms: 149.490355
-  type: 'test'
-  ...
-# Subtest: bank auto-match leaves ambiguous records unmatched and unmatching respects locks
-ok 81 - bank auto-match leaves ambiguous records unmatched and unmatching respects locks
-  ---
-  duration_ms: 243.887387
-  type: 'test'
-  ...
-# Subtest: report controls reconcile AR/AP, stock and GL after credits and advances
-ok 82 - report controls reconcile AR/AP, stock and GL after credits and advances
-  ---
-  duration_ms: 106.586692
-  type: 'test'
-  ...
-# Subtest: lot allocations enforce quantity, serial uniqueness and expiry
-ok 83 - lot allocations enforce quantity, serial uniqueness and expiry
-  ---
-  duration_ms: 217.25781
-  type: 'test'
-  ...
-# Subtest: withholding reduces cash while allocating gross and reverses with original journal
-ok 84 - withholding reduces cash while allocating gross and reverses with original journal
-  ---
-  duration_ms: 241.323222
-  type: 'test'
-  ...
-# Subtest: CSV master preview rolls back records and commit is create-only
-ok 85 - CSV master preview rolls back records and commit is create-only
-  ---
-  duration_ms: 75.498415
-  type: 'test'
-  ...
-# Subtest: FX invoice and settlement post historical carrying amount and realized gain
-ok 86 - FX invoice and settlement post historical carrying amount and realized gain
-  ---
-  duration_ms: 233.656579
-  type: 'test'
-  ...
-# Subtest: signed inventory value adjustment changes FIFO value and reconciles to GL
-ok 87 - signed inventory value adjustment changes FIFO value and reconciles to GL
-  ---
-  duration_ms: 78.874
-  type: 'test'
-  ...
-# Subtest: budget report respects report dates and does not rewrite ledger
-ok 88 - budget report respects report dates and does not rewrite ledger
-  ---
-  duration_ms: 70.574593
-  type: 'test'
-  ...
-# Subtest: foreign revaluation preserves historical AR/AP reconciliation
-ok 89 - foreign revaluation preserves historical AR/AP reconciliation
-  ---
-  duration_ms: 121.694159
-  type: 'test'
-  ...
-# Subtest: payment plans require independent approval and cheque clearing requires bank matching
-ok 90 - payment plans require independent approval and cheque clearing requires bank matching
-  ---
-  duration_ms: 337.020386
-  type: 'test'
-  ...
-# Subtest: repair stock reservations protect availability and unused parts return at issue cost
-ok 91 - repair stock reservations protect availability and unused parts return at issue cost
-  ---
-  duration_ms: 202.821661
-  type: 'test'
-  ...
-# Subtest: POS return refunds original tenders and session closing subtracts refunds
-ok 92 - POS return refunds original tenders and session closing subtracts refunds
-  ---
-  duration_ms: 279.126251
-  type: 'test'
-  ...
-# Subtest: reducing balance depreciation uses configured annual rate
-ok 93 - reducing balance depreciation uses configured annual rate
-  ---
-  duration_ms: 104.67889
-  type: 'test'
-  ...
-# Subtest: all original catalog datasets return source-backed rows without unknown routes
-ok 94 - all original catalog datasets return source-backed rows without unknown routes
-  ---
-  duration_ms: 311.180985
-  type: 'test'
-  ...
-# Subtest: credit of a revalued foreign invoice closes carrying balance and posts FX loss
-ok 95 - credit of a revalued foreign invoice closes carrying balance and posts FX loss
-  ---
-  duration_ms: 120.144419
-  type: 'test'
-  ...
-# Subtest: warranty claim validity and independent procurement award approval are enforced
-ok 96 - warranty claim validity and independent procurement award approval are enforced
-  ---
-  duration_ms: 404.483806
-  type: 'test'
-  ...
-# Subtest: concurrent different sales cannot oversell company stock
-ok 97 - concurrent different sales cannot oversell company stock
-  ---
-  duration_ms: 152.725862
-  type: 'test'
-  ...
-# Subtest: discount snapshots and historical asset values survive reporting
-ok 98 - discount snapshots and historical asset values survive reporting
-  ---
-  duration_ms: 114.400138
-  type: 'test'
-  ...
-# Subtest: fiscal close requires closed complete periods and posts a balanced opening transfer
-ok 99 - fiscal close requires closed complete periods and posts a balanced opening transfer
-  ---
-  duration_ms: 171.265493
-  type: 'test'
-  ...
-# (node:508) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: natural text sorting and numeric sorting use typed values
-ok 100 - natural text sorting and numeric sorting use typed values
-  ---
-  duration_ms: 10.669615
-  type: 'test'
-  ...
-# Subtest: money predicates accept currency units, not stored minor units
-ok 101 - money predicates accept currency units, not stored minor units
-  ---
-  duration_ms: 1.494487
-  type: 'test'
-  ...
-# Subtest: money decimal conversion is exact and rejects invalid grouping or excess decimals
-ok 102 - money decimal conversion is exact and rejects invalid grouping or excess decimals
-  ---
-  duration_ms: 0.150941
-  type: 'test'
-  ...
-# Subtest: numeric zero is a value and inclusive ranges keep both bounds
-ok 103 - numeric zero is a value and inclusive ranges keep both bounds
-  ---
-  duration_ms: 0.285582
-  type: 'test'
-  ...
-# Subtest: date filtering is inclusive and ISO timestamp values use their date
-ok 104 - date filtering is inclusive and ISO timestamp values use their date
-  ---
-  duration_ms: 0.818606
-  type: 'test'
-  ...
-# Subtest: relative weeks and months cross boundaries predictably
-ok 105 - relative weeks and months cross boundaries predictably
-  ---
-  duration_ms: 0.59564
-  type: 'test'
-  ...
-# Subtest: null and empty string remain different
-ok 106 - null and empty string remain different
-  ---
-  duration_ms: 0.370871
-  type: 'test'
-  ...
-# Subtest: booleans do not confuse false with empty
-ok 107 - booleans do not confuse false with empty
-  ---
-  duration_ms: 0.390087
-  type: 'test'
-  ...
-# Subtest: text matching is case insensitive and literal, not a user regular expression
-ok 108 - text matching is case insensitive and literal, not a user regular expression
-  ---
-  duration_ms: 0.450099
-  type: 'test'
-  ...
-# Subtest: multiple quick filters use AND and grouped advanced filters use nested OR
-ok 109 - multiple quick filters use AND and grouped advanced filters use nested OR
-  ---
-  duration_ms: 0.956945
-  type: 'test'
-  ...
-# Subtest: set membership uses explicit semicolon-delimited values
-ok 110 - set membership uses explicit semicolon-delimited values
-  ---
-  duration_ms: 0.507076
-  type: 'test'
-  ...
-# Subtest: multi-column sorting has ordered priority and stable ties
-ok 111 - multi-column sorting has ordered priority and stable ties
-  ---
-  duration_ms: 0.244576
-  type: 'test'
-  ...
-# Subtest: filters can reference a hidden column without changing export columns
-ok 112 - filters can reference a hidden column without changing export columns
-  ---
-  duration_ms: 0.193741
-  type: 'test'
-  ...
-# Subtest: unknown fields, invalid operators, reversed ranges and invalid dates fail even with no rows
-ok 113 - unknown fields, invalid operators, reversed ranges and invalid dates fail even with no rows
-  ---
-  duration_ms: 0.887254
-  type: 'test'
-  ...
-# Subtest: unsafe fields, arbitrary predicates and excessively nested filters are rejected
-ok 114 - unsafe fields, arbitrary predicates and excessively nested filters are rejected
-  ---
-  duration_ms: 4.176998
-  type: 'test'
-  ...
-# Subtest: state round trips without functions or unexpected settings
-ok 115 - state round trips without functions or unexpected settings
-  ---
-  duration_ms: 0.346196
-  type: 'test'
-  ...
-# (node:516) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: grid views are created for the authenticated owner and private by default
-ok 116 - grid views are created for the authenticated owner and private by default
-  ---
-  duration_ms: 2087.535593
-  type: 'test'
-  ...
-# Subtest: read-only staff can save personal views but cannot share them or read others private views
-ok 117 - read-only staff can save personal views but cannot share them or read others private views
-  ---
-  duration_ms: 822.443643
-  type: 'test'
-  ...
-# Subtest: shared views are visible to authorized readers but cannot be overwritten or deleted by another reader
-ok 118 - shared views are visible to authorized readers but cannot be overwritten or deleted by another reader
-  ---
-  duration_ms: 43.41865
-  type: 'test'
-  ...
-# Subtest: default filters belong to one user, survive reload, and do not change business records
-ok 119 - default filters belong to one user, survive reload, and do not change business records
-  ---
-  duration_ms: 33.92988
-  type: 'test'
-  ...
-# Subtest: saved filter updates enforce versions and duplicate names
-ok 120 - saved filter updates enforce versions and duplicate names
-  ---
-  duration_ms: 49.976917
-  type: 'test'
-  ...
-# Subtest: company membership, screen grants and filter schema are enforced
-ok 121 - company membership, screen grants and filter schema are enforced
-  ---
-  duration_ms: 35.360488
-  type: 'test'
-  ...
-# (node:629) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
-# (Use `node --trace-warnings ...` to show where the warning was created)
-# Subtest: search finds contact fields, literal punctuation and multiple words
-ok 122 - search finds contact fields, literal punctuation and multiple words
-  ---
-  duration_ms: 2095.316624
-  type: 'test'
-  ...
-# Subtest: search includes authorized related customer and item references
-ok 123 - search includes authorized related customer and item references
-  ---
-  duration_ms: 156.668762
-  type: 'test'
-  ...
-# Subtest: search paging is deterministic and validates inputs
-ok 124 - search paging is deterministic and validates inputs
-  ---
-  duration_ms: 143.904723
-  type: 'test'
-  ...
-# Subtest: search respects company and module permissions including joined fields
-ok 125 - search respects company and module permissions including joined fields
-  ---
-  duration_ms: 802.595971
-  type: 'test'
-  ...
-1..125
-# tests 125
-# suites 0
-# pass 125
-# fail 0
-# cancelled 0
-# skipped 0
-# todo 0
-# duration_ms 54894.087747
+
+> kruxus-mern@1.5.0 test
+> node --test --test-concurrency=1 test/*.test.js
+
+✔ auth rejects invalid passwords and unauthenticated access (2799.585633ms)
+✔ company setup and masters validate scoped references (168.957511ms)
+✔ opening stock and AP posting create balanced FIFO inventory (160.90145ms)
+✔ AR invoice posts FIFO cost and allocated receipt updates subledger (165.36967ms)
+✔ failed stock posting rolls back journal, stock and document changes (91.089835ms)
+✔ retry returns same receipt and different input with same key conflicts (87.726071ms)
+✔ draft edit retains ID and blocks stale and posted edits (168.40377ms)
+✔ over-allocation and cross-company references are rejected (24.530944ms)
+✔ trial balance, balance sheet and control reconciliations balance (78.524658ms)
+✔ tax inclusive and exclusive rounding is reflected in reports (88.17016ms)
+✔ read-only staff cannot mutate and scoped search does not leak modules (869.139377ms)
+✔ AP payment reversal restores outstanding without erasing journal history (124.463718ms)
+✔ search and all implemented reports return valid data (139.924652ms)
+✔ same request arriving twice is deduplicated (27.058505ms)
+✔ independent approval is required and an edit invalidates the prior decision (1010.747351ms)
+✔ stock transfer preserves quantity and cost across warehouses (65.603801ms)
+✔ ordinary order conversion preserves a draft and does not issue stock (71.209934ms)
+✔ bank matching and reconciliation protect completed dates (911.553404ms)
+✔ fixed asset capitalization and depreciation do not run twice for the same month (87.232537ms)
+✔ recurring journals and deferred recognition reject duplicate periods (125.158435ms)
+✔ RFQ selection creates a draft PO tied to its supplier quotation (108.797584ms)
+✔ repair intake requires approval before issuing stock (75.30314ms)
+✔ repair parts, independent QC, invoicing and paid handover reconcile WIP (1010.833593ms)
+✔ historical AR/AP reconciliation uses balances at the requested date (20.208672ms)
+✔ AR payments reject missing refs, normalise accepted variants and rollback failures (3752.669751ms)
+✔ bank drafts and manual bank journals require refs at save (95.555458ms)
+✔ duplicate ref+bank+amount is blocked and supervisor reason retained (225.930261ms)
+✔ CSV import preview, duplicates, original retention and balance control (193.419219ms)
+✔ row errors remain explicit and valid rows need confirmation (161.987844ms)
+✔ exact reference matching is automatic and amount-only ambiguity remains suggested (449.715989ms)
+✔ tolerance difference posts bank charges and reconciles net bank amount (218.681685ms)
+✔ one deposit groups three receipts by shared slip without reusing items (297.771583ms)
+✔ create receipt from statement posts and matches atomically (334.276543ms)
+✔ second-person close snapshots reports and locks original payment reversal (409.687422ms)
+✔ difference blocks submission and unused imports can be undone (174.211386ms)
+✔ CAMT XML and MT940 parse balances and reject DTD (113.869424ms)
+✔ issued cheques use unused book leaves and cleared cheque matches by number (266.632513ms)
+✔ foreign-currency bank amounts reconcile in bank currency while GL is in base (232.636313ms)
+✔ split clearing proposes and manually matches two bank lines to one ERP item (233.057748ms)
+✔ unmatching a tolerance match reverses its charge adjustment (248.407418ms)
+✔ auto-post charge rules create one entry; unidentified receipt resolves without second bank movement (414.988303ms)
+✔ Excel import and signed amounts use saved mappings (152.847415ms)
+✔ read-only banking user cannot mutate, approve, or see other company (857.035629ms)
+✔ concurrent manual matches cannot consume one ERP item twice (265.148814ms)
+✔ changed reconciliation requires resubmission and latest reopening unlocks matching (505.666639ms)
+BANK_500_LINE_MS 7702
+✔ 500-line exact-reference batch matches without ambiguity or reuse (9466.515685ms)
+✔ partial physical AR credits use original FIFO cost and reject excess quantity (3379.838714ms)
+✔ paid invoice credit can be partly refunded and allocated without over-use (354.0013ms)
+✔ AR/AP advances use separate controls and applications respect remaining funds (419.97902ms)
+✔ partial deliveries cannot be duplicated and invoice posting does not duplicate stock (263.231194ms)
+✔ goods receipt posts GRNI and linked bill clears GRNI once (279.419228ms)
+✔ POS mixed tenders are atomic and session closing reconciles cash (293.635722ms)
+✔ stock counts require independent approval and reject stock changed since counting (208.409894ms)
+✔ asset disposal removes cost and accumulated depreciation and recognizes loss (151.83601ms)
+✔ bank auto-match leaves ambiguous records unmatched and unmatching respects locks (309.656032ms)
+✔ report controls reconcile AR/AP, stock and GL after credits and advances (155.742893ms)
+✔ lot allocations enforce quantity, serial uniqueness and expiry (219.953409ms)
+✔ withholding reduces cash while allocating gross and reverses with original journal (246.492948ms)
+✔ CSV master preview rolls back records and commit is create-only (68.915265ms)
+✔ FX invoice and settlement post historical carrying amount and realized gain (349.965163ms)
+✔ signed inventory value adjustment changes FIFO value and reconciles to GL (75.058312ms)
+✔ budget report respects report dates and does not rewrite ledger (96.512495ms)
+✔ foreign revaluation preserves historical AR/AP reconciliation (112.177483ms)
+✔ payment plans require independent approval and cheque clearing requires bank matching (386.915587ms)
+✔ repair stock reservations protect availability and unused parts return at issue cost (206.40937ms)
+✔ POS return refunds original tenders and session closing subtracts refunds (295.835999ms)
+✔ reducing balance depreciation uses configured annual rate (81.858049ms)
+✔ all original catalog datasets return source-backed rows without unknown routes (376.4632ms)
+✔ credit of a revalued foreign invoice closes carrying balance and posts FX loss (101.236627ms)
+✔ warranty claim validity and independent procurement award approval are enforced (445.636443ms)
+✔ concurrent different sales cannot oversell company stock (166.506549ms)
+✔ discount snapshots and historical asset values survive reporting (108.602741ms)
+✔ fiscal close requires closed complete periods and posts a balanced opening transfer (166.638209ms)
+✔ natural text sorting and numeric sorting use typed values (12.205571ms)
+✔ money predicates accept currency units, not stored minor units (1.308906ms)
+✔ money decimal conversion is exact and rejects invalid grouping or excess decimals (0.50085ms)
+✔ numeric zero is a value and inclusive ranges keep both bounds (0.600146ms)
+✔ date filtering is inclusive and ISO timestamp values use their date (1.151832ms)
+✔ relative weeks and months cross boundaries predictably (0.656412ms)
+✔ null and empty string remain different (0.614964ms)
+✔ booleans do not confuse false with empty (0.308079ms)
+✔ text matching is case insensitive and literal, not a user regular expression (0.384232ms)
+✔ multiple quick filters use AND and grouped advanced filters use nested OR (0.544492ms)
+✔ set membership uses explicit semicolon-delimited values (0.34084ms)
+✔ multi-column sorting has ordered priority and stable ties (1.236932ms)
+✔ filters can reference a hidden column without changing export columns (0.207439ms)
+✔ unknown fields, invalid operators, reversed ranges and invalid dates fail even with no rows (0.459743ms)
+✔ unsafe fields, arbitrary predicates and excessively nested filters are rejected (0.295254ms)
+✔ state round trips without functions or unexpected settings (0.376357ms)
+✔ grid views are created for the authenticated owner and private by default (2337.484229ms)
+✔ read-only staff can save personal views but cannot share them or read others private views (913.836359ms)
+✔ shared views are visible to authorized readers but cannot be overwritten or deleted by another reader (33.556419ms)
+✔ default filters belong to one user, survive reload, and do not change business records (32.623117ms)
+✔ saved filter updates enforce versions and duplicate names (47.281434ms)
+✔ company membership, screen grants and filter schema are enforced (40.500404ms)
+✔ search finds contact fields, literal punctuation and multiple words (2203.273925ms)
+✔ search includes authorized related customer and item references (169.778339ms)
+✔ search paging is deterministic and validates inputs (211.050337ms)
+✔ search respects company and module permissions including joined fields (871.090448ms)
+ℹ tests 99
+ℹ suites 0
+ℹ pass 99
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 50995.742173

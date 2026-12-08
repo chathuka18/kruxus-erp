@@ -8,192 +8,48 @@ type Workspace = {
   description: string;
   sections: Record<string, string[]>;
 };
+const R = (id: string) => "erp-reports?d=" + id;
 export const workspaces: Workspace[] = [
-  {
-    id: "receivables",
-    name: "Receivables",
-    icon: "plus",
-    description: "Customers, invoices and collections",
-    sections: {
-      Transactions: [
-        "ar-documents",
-        "ar-payments",
-        "ar-cash-sale",
-        "ar-credit-memos",
-        "ar-debit-memos",
-        "ar-credits",
-        "ar-advances",
-        "ar-foreign-payments",
-      ],
-      Profiles: ["customers", "activities"],
-      Reports: ["ar-reports"],
-    },
-  },
-  {
-    id: "payables",
-    name: "Payables",
-    icon: "minus",
-    description: "Supplier bills, payments and balances",
-    sections: {
-      Transactions: [
-        "ap-documents",
-        "ap-payments",
-        "paymentPlans",
-        "ap-credit-memos",
-        "ap-debit-memos",
-        "ap-credits",
-        "ap-advances",
-        "ap-foreign-payments",
-      ],
-      Profiles: ["suppliers", "supplierPrices"],
-      Reports: ["ap-reports"],
-    },
-  },
-  {
-    id: "sales",
-    name: "Sales",
-    icon: "tag",
-    description: "Orders, deliveries and customer relationships",
-    sections: {
-      Transactions: ["orders", "fulfillments", "ar-documents", "ar-payments"],
-      Profiles: ["customers", "activities"],
-      Reports: ["sales-reports"],
-    },
-  },
-  {
-    id: "purchasing",
-    name: "Purchasing",
-    icon: "cart",
-    description: "Requisitions, quotations and goods receipts",
-    sections: {
-      Transactions: [
-        "requisitions",
-        "rfqs",
-        "supplierQuotes",
-        "procurementAwards",
-        "orders",
-        "fulfillments",
-      ],
-      Profiles: ["suppliers", "supplierPrices"],
-      Reports: ["purchasing-reports"],
-    },
-  },
-  {
-    id: "inventory",
-    name: "Inventory",
-    icon: "box",
-    description: "Items, warehouses and stock controls",
-    sections: {
-      Transactions: [
-        "adjustment",
-        "transfer",
-        "stockCounts",
-        "value-adjustment",
-      ],
-      Profiles: ["items", "warehouses", "units"],
-      Inquiries: ["stocks", "stockMoves", "stockTags"],
-      Reports: ["inventory-reports"],
-    },
-  },
-  {
-    id: "finance",
-    name: "Finance",
-    icon: "chart",
-    description: "Ledger, assets, tax and period controls",
-    sections: {
-      Transactions: ["journal", "recurring", "deferrals", "revaluations"],
-      Profiles: [
-        "accounts",
-        "subaccounts",
-        "periods",
-        "assets",
-        "assetCategories",
-        "budgets",
-        "exchangeRates",
-      ],
-      Inquiries: ["journals", "yearCloses"],
-      Reports: ["finance-reports"],
-    },
-  },
-  {
-    id: "banking",
-    name: "Banking",
-    icon: "bank",
-    description: "Cash movements, statements and reconciliation",
-    sections: {
-      Transactions: [
-        "bank-recon",
-        "bank",
-        "bank-import",
-        "bank-auto-match",
-        "bankReconciliations",
-        "cheques",
-      ],
-      Profiles: ["bankAccounts"],
-      Inquiries: ["bankLines"],
-      Reports: ["banking-reports"],
-    },
-  },
-  {
-    id: "tax",
-    name: "Tax",
-    icon: "percent",
-    description: "Tax configuration and withholding records",
-    sections: {
-      Profiles: ["taxRates"],
-      Inquiries: ["taxWithholdings"],
-      Reports: ["tax-reports"],
-    },
-  },
-  {
-    id: "pos",
-    name: "Point of sale",
-    icon: "grid",
-    description: "Registers, sales and returns",
-    sections: {
-      Transactions: ["pos", "posSessions", "posSales", "posReturns"],
-      Profiles: ["items", "customers"],
-      Reports: ["pos-reports"],
-    },
-  },
-  {
-    id: "repairs",
-    name: "Service & repairs",
-    icon: "tool",
-    description: "Service jobs, parts and warranty",
-    sections: {
-      Transactions: ["repairs", "repairReservations", "warrantyClaims"],
-      Reports: ["reports", "report-catalog"],
-    },
-  },
-  {
-    id: "reports",
-    name: "Reports & inquiries",
-    icon: "file",
-    description: "Operational and financial reporting",
-    sections: {
-      Reports: ["reports", "report-catalog"],
-      Inquiries: ["journals", "stocks", "stockMoves"],
-    },
-  },
-  {
-    id: "admin",
-    name: "Administration",
-    icon: "settings",
-    description: "Company, users, approvals and data",
-    sections: {
-      Profiles: [
-        "companies",
-        "branches",
-        "costCenters",
-        "users",
-        "approvalPolicies",
-      ],
-      Processes: ["approvals", "master-import"],
-      Inquiries: ["audit", "imports"],
-    },
-  },
+  { id: "receivables", name: "Receivables (AR)", icon: "plus", description: "Customer invoices, cash sales, receipts, memos and prepayments",
+    sections: { Transactions: ["ar-invoices", "ar-cash-sales", "ar-receipts", "ar-credits", "ar-prepayments", "ar-apply"], Profiles: ["customers", "priceLists", "activities"], Reports: [R("customerAgeing"), R("invoicedNotDispatched"), R("topCustomers"), "report-catalog"] } },
+  { id: "payables", name: "Payables (AP)", icon: "minus", description: "Supplier bills, payments, debit memos and prepayments",
+    sections: { Transactions: ["ap-bills", "bill-from-grn", "ap-payments", "ap-debits", "ap-prepayments", "ap-apply", "paymentPlans"], Profiles: ["suppliers", "supplierPrices"], Reports: [R("grni"), R("topSuppliers"), R("openPurchaseOrders"), "report-catalog"] } },
+  { id: "sales", name: "Sales", icon: "tag", description: "Quotes, orders, invoices and dispatch",
+    sections: { Transactions: ["sales-orders", "ar-invoices", "dispatches", "ar-cash-sales", "fulfillments"], Profiles: ["customers", "priceLists", "items"], Reports: [R("salesByItem"), R("salesByCategory"), R("salesByRep"), R("grossMargin"), R("invoicedNotDispatched")] } },
+  { id: "purchasing", name: "Purchasing", icon: "cart", description: "Requisition → PO → GRN → bill",
+    sections: { Transactions: ["requisitions", "purchase-orders", "grn", "bill-from-grn", "rfqs", "supplierQuotes", "procurementAwards"], Profiles: ["suppliers", "supplierPrices", "items"], Reports: [R("openPurchaseOrders"), R("grni"), R("rmPriceTrend"), R("topSuppliers")] } },
+  { id: "inventory", name: "Inventory", icon: "box", description: "Items, stores, counts and stock controls",
+    sections: { Transactions: ["adjustment", "transfer", "stockCounts", "dispatches", "value-adjustment"], Profiles: ["items", "warehouses", "unitsOfMeasure"], Inquiries: ["stock-dashboard", "stocks", "stockMoves", "stockTags"], Reports: [R("stockByStore"), R("inventoryValuation"), R("fgAgeing"), R("stockLedger"), R("highValueControl")] } },
+  { id: "production", name: "Manufacturing", icon: "tool", description: "",
+    sections: { Transactions: ["productionBatches"], Profiles: ["boms", "items", "warehouses"], Reports: [R("batchReport"), R("wastageSummary"), R("fgAgeing")] } },
+  { id: "finance", name: "Finance", icon: "chart", description: "General ledger, statements, assets and period close",
+    sections: { Transactions: ["journal", "month-end", "recurring", "deferrals", "revaluations", "yearCloses"], Profiles: ["accounts", "periods", "currencies", "exchangeRates", "budgets", "assets", "assetCategories"], Inquiries: ["journals"], Reports: ["statements?k=profit-loss", "statements?k=balance-sheet", "statements?k=trial-balance", "report-catalog"] } },
+  { id: "banking", name: "Banking", icon: "bank", description: "Cash movements, statements and reconciliation",
+    sections: { Transactions: ["bank-rec", "bank", "cheques"], Profiles: ["bankAccounts"], Inquiries: ["bank-recon", "bankLines"], Reports: ["report-catalog"] } },
+  { id: "tax", name: "Tax", icon: "percent", description: "Tax configuration and withholding records",
+    sections: { Profiles: ["taxRates", "sequences"], Inquiries: ["taxWithholdings"], Reports: [R("vatSummary"), R("vatOutput"), R("vatInput"), "report-catalog"] } },
+  { id: "pos", name: "Point of sale", icon: "grid", description: "Registers, sales and returns",
+    sections: { Transactions: ["pos", "posSessions", "posSales", "posReturns"], Profiles: ["items", "customers"] } },
+  { id: "repairs", name: "Service & repairs", icon: "tool", description: "Service jobs, parts and warranty",
+    sections: { Transactions: ["repairs", "repairReservations", "warrantyClaims"] } },
+  { id: "projects", name: "Projects", icon: "star", description: "Jobs, budgets, IOUs, job costing and profitability",
+    sections: { Dashboards: ["project-dashboard"], Transactions: ["jobs", "jobBudgets", "ious", "timesheets", "jobIssues", "jobAllocations"], Profiles: ["resources", "jobCostCategories", "customers"], Reports: ["project-reports?r=jobProfitability", "project-reports?r=budgetVsActual", "project-reports?r=iouOutstanding", "project-reports?r=jobCostingLedger", "project-reports"] } },
+  { id: "reports", name: "Reports & dashboards", icon: "file", description: "Dashboards, statements and business reports",
+    sections: { Dashboards: ["dashboard", "stock-dashboard"], Statements: ["statements?k=profit-loss", "statements?k=balance-sheet", "statements?k=trial-balance"], Reports: ["erp-reports", "report-catalog", "reports"] } },
+  { id: "admin", name: "Administration", icon: "settings", description: "Company, controls, users and data",
+    sections: { Profiles: ["companies", "control-settings", "access-guide", "sequences", "branches", "costCenters", "users", "approvalPolicies"], Processes: ["approvals", "master-import"], Inquiries: ["audit", "imports"] } },
 ];
+const REPORT_TITLES: Record<string, string> = { customerAgeing: "Customer ageing", invoicedNotDispatched: "Invoiced not dispatched", topCustomers: "Top customers", grni: "Received not billed (GRNI)", topSuppliers: "Top suppliers", openPurchaseOrders: "Open purchase orders", salesByItem: "Sales by item", salesByCategory: "Sales by category", salesByRep: "Sales by rep", grossMargin: "Gross margin by SKU & customer", rmPriceTrend: "RM price trend", stockByStore: "Stock balance by store", inventoryValuation: "Inventory valuation vs GL", fgAgeing: "FG inventory ageing", stockLedger: "Stock movement ledger", highValueControl: "High-value variance & audit log", batchReport: "Production order report", wastageSummary: "Scrap & yield summary", vatSummary: "VAT return summary", vatOutput: "VAT output schedule", vatInput: "VAT input schedule" };
+export const linkTitle = (id: string) => {
+  const [base, q = ""] = id.split("?");
+  const p = new URLSearchParams(q);
+  if (base === "erp-reports" && p.get("d")) return REPORT_TITLES[p.get("d")!] || p.get("d")!;
+  if (base === "project-reports" && p.get("r")) return ({ jobProfitability: "Job profitability", budgetVsActual: "Budget vs actual", iouOutstanding: "IOU outstanding", jobCostingLedger: "Job costing ledger" } as Record<string, string>)[p.get("r")!] || "Project report";
+  if (base === "statements" && p.get("k")) return ({ "profit-loss": "Profit & loss", "balance-sheet": "Balance sheet", "trial-balance": "Trial balance" } as Record<string, string>)[p.get("k")!] || "Statements";
+  if (id === "ar-statement-report") return "Customer statements";
+  return title(base);
+};
+const baseId = (id: string) => (id === "ar-statement-report" ? "report-catalog" : id.split("?")[0]);
 export const screenLinks = () =>
   modules
     .flatMap((g) => g.items)
@@ -262,7 +118,7 @@ export function WorkspaceNav({
   }, [scope]);
   useEffect(() => {
     setActiveWorkspace((previous) => {
-      if(["reports","report-catalog"].includes(view))return "reports";
+      if (view.startsWith("ws-")) return view.slice(3);
       const current = workspaces.find((w) => w.id === previous);
       return current && Object.values(current.sections).flat().includes(view)
         ? previous
@@ -270,7 +126,7 @@ export function WorkspaceNav({
             Object.values(w.sections).flat().includes(view),
           )?.id || "";
     });
-    if (!allowed(view)) return;
+    if (!allowed(view) || view.startsWith("ws-")) return;
     const next = [
       view,
       ...read(scope + ":recent").filter((x: string) => x !== view),
@@ -292,10 +148,10 @@ export function WorkspaceNav({
   }, [open]);
   const available = screenLinks().filter(([id]) => allowed(id)),
     valid = new Set(available.map(([id]) => id)),
-    visible = workspaces.filter((w) =>
+    visible = workspaces.filter((w) => allowed("ws-" + w.id) &&
       Object.values(w.sections)
         .flat()
-        .some((id) => valid.has(id)),
+        .some((id) => valid.has(baseId(id))),
     ),
     selected = visible.find((w) => w.id === open);
   const show = (id: string) => {
@@ -313,8 +169,8 @@ export function WorkspaceNav({
   const section = (name: string, ids: string[]) => {
     const links = ids.filter(
       (id) =>
-        valid.has(id) &&
-        `${title(id)} ${id}`.toLowerCase().includes(query.toLowerCase()),
+        valid.has(baseId(id)) &&
+        `${linkTitle(id)} ${id}`.toLowerCase().includes(query.toLowerCase()),
     );
     return links.length ? (
       <section className="workspace-section" key={name}>
@@ -326,11 +182,11 @@ export function WorkspaceNav({
               onClick={() => setOpen(null)}
               aria-current={view === id ? "page" : undefined}
             >
-              {title(id)}
+              {linkTitle(id)}
             </a>
             <button
               type="button"
-              aria-label={`${favorites.includes(id) ? "Unpin" : "Pin"} ${title(id)}`}
+              aria-label={`${favorites.includes(id) ? "Unpin" : "Pin"} ${linkTitle(id)}`}
               aria-pressed={favorites.includes(id)}
               onClick={() => toggle(id)}
             >
@@ -346,7 +202,7 @@ export function WorkspaceNav({
       <nav aria-label="Workspaces" className="workspace-rail">
         <a href="#dashboard" className={view === "dashboard" ? "active" : ""}>
           <WorkspaceIcon type="grid" />
-          Overview
+          Dashboard
         </a>
         <button onClick={() => show("favorites")}>
           <WorkspaceIcon type="star" />
@@ -358,15 +214,15 @@ export function WorkspaceNav({
         </button>
         <div className="rail-divider" />
         {visible.map((w) => (
-          <button
+          <a
             key={w.id}
-            aria-expanded={open === w.id}
+            href={"#ws-" + w.id}
             className={activeWorkspace === w.id ? "workspace-current" : ""}
-            onClick={() => show(w.id)}
+            onClick={() => setOpen(null)}
           >
             <WorkspaceIcon type={w.icon} />
             {w.name}
-          </button>
+          </a>
         ))}
         <div className="rail-divider" />
         <button onClick={() => show("all")}>
@@ -455,8 +311,8 @@ export function WorkspaceNav({
                   {Object.values(selected.sections)[0]
                     .filter(
                       (id) =>
-                        valid.has(id) &&
-                        `${title(id)} ${id}`
+                        valid.has(baseId(id)) &&
+                        `${linkTitle(id)} ${id}`
                           .toLowerCase()
                           .includes(query.toLowerCase()),
                     )
@@ -464,7 +320,7 @@ export function WorkspaceNav({
                     .map((id) => (
                       <a href={"#" + id} key={id} onClick={() => setOpen(null)}>
                         <WorkspaceIcon type={selected.icon} />
-                        <span>{title(id)}</span>
+                        <span>{linkTitle(id)}</span>
                         <span aria-hidden="true">›</span>
                       </a>
                     ))}
@@ -488,7 +344,7 @@ export function WorkspaceNav({
                       )}
               </div>
               {open === "favorites" &&
-                !favorites.some((id) => valid.has(id)) && (
+                !favorites.some((id) => valid.has(baseId(id))) && (
                   <p className="workspace-empty">
                     Open a workspace and select the star next to a screen to pin
                     it here.

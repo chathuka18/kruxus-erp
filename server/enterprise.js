@@ -1,4 +1,4 @@
-import * as bankReference from "./bank-reference.js";
+import * as bankReference from './bank-reference.js';
 import { historicalAssets } from "./datasets.js";
 import { repairAction as repairOps } from "./operations.js";
 import {
@@ -8,6 +8,7 @@ import {
 import { fail } from "./db.js";
 import { num, positive, text, date, scaled, round, version } from "./values.js";
 import * as d from "./domain.js";
+import { nextNumber, SERIES } from "./numbering.js";
 export const TYPES = {
   posReturns: { module: "POS" },
   repairReservations: { module: "REPAIRS" },
@@ -78,21 +79,40 @@ export async function credit(s, b) {
       l = original.lines[i];
     if (!l || seen.has(i)) fail("Choose each original line only once");
     seen.add(i);
-    const q = scaled(raw.quantity);
-    if (q <= 0) fail("Credit quantity must be positive");
-    const used = prior
-      .flatMap((c) => c.lines)
-      .filter((x) => x.lineIndex === i)
-      .reduce((a, x) => a + x.quantity4, 0);
+    const valueOnly = !Number(raw.quantity) && Number(raw.amountMinor) > 0;
+    if (valueOnly && b.physicalReturn) fail("A physical return needs a quantity, not only an amount");
+    const q = valueOnly ? 0 : scaled(raw.quantity);
+    if (!valueOnly && q <= 0) fail("Credit quantity must be positive");
+    const priorLines = prior.flatMap((c) => c.lines).filter((x) => x.lineIndex === i);
+    const used = priorLines.reduce((a, x) => a + x.quantity4, 0);
+    const usedNet = priorLines.reduce((a, x) => a + x.netMinor, 0);
     if (used + q > l.quantity4) fail("Credit exceeds original quantity");
     const portion = (key) =>
       round(BigInt(l[key] || 0) * BigInt(used + q), l.quantity4) -
       round(BigInt(l[key] || 0) * BigInt(used), l.quantity4);
-    const net = portion("netMinor"),
-      tax = portion("taxMinor"),
+    let net, tax, origCost;
+    if (valueOnly) {
+      net = num(raw.amountMinor, "Credit amount", 1);
+      tax = l.netMinor ? round(BigInt(l.taxMinor || 0) * BigInt(net), l.netMinor) : 0;
+      origCost = 0;
+    } else {
+      net = portion("netMinor");
+      tax = portion("taxMinor");
       origCost = portion("costMinor");
+    }
+    if (usedNet + net > l.netMinor) fail(`Credit exceeds the remaining value of line ${i + 1}`);
+    if (ar && b.physicalReturn && l.stockDeferred) {
+      const returned = priorLines.filter((x) => x.physicalReturn).reduce((a, x) => a + x.quantity4, 0);
+      if (returned + q > (l.dispatchedQuantity4 || 0))
+        fail("Only dispatched quantities can be physically returned; credit undispatched quantities without a physical return");
+      origCost = l.dispatchedQuantity4 ? round(BigInt(l.costMinor || 0) * BigInt(q), l.dispatchedQuantity4) : 0;
+    }
     foreignTotal +=
-      l.totalCurrencyMinor != null ? portion("totalCurrencyMinor") : net + tax;
+      l.totalCurrencyMinor != null
+        ? valueOnly
+          ? round(BigInt(l.totalCurrencyMinor) * BigInt(net + tax), l.totalMinor || 1)
+          : portion("totalCurrencyMinor")
+        : net + tax;
     if (
       b.physicalReturn &&
       l.itemId &&
@@ -114,13 +134,13 @@ export async function credit(s, b) {
       }
     }
     if (net + tax <= 0) fail("Credit amount rounds to zero");
-    entries.push({
-      ...side(l.accountId, net, ar),
-      subaccountId: l.subaccountId,
-    });
+    const jobTag = (l.jobId || original.jobId) ? { jobId: l.jobId || original.jobId, costCategory: l.costCategory || original.costCategory || null } : {};
+    entries.push({ ...side(raw.accountId && ar ? Number(raw.accountId) : l.accountId, net, ar), ...jobTag });
     if (tax) entries.push(side(l.taxAccountId, tax, ar));
     let cost = 0;
-    if (b.physicalReturn && l.itemId) {
+    if (b.physicalReturn && l.itemId && b.writeOff && ar) {
+      // Damaged return: goods come back but are written off; no stock movement, cost stays in COGS.
+    } else if (b.physicalReturn && l.itemId) {
       const item = await s.get("items", l.itemId);
       if (item.itemType === "STOCK") {
         cost = await d.moveStock(
@@ -138,7 +158,7 @@ export async function credit(s, b) {
         if (ar && cost)
           entries.push(
             side(item.inventoryAccountId, cost, true),
-            side(item.cogsAccountId, cost, false),
+            { ...side(item.cogsAccountId, cost, false), ...jobTag },
           );
         if (!ar && cost !== net) {
           const delta = cost - net;
@@ -153,6 +173,7 @@ export async function credit(s, b) {
     } else if (
       l.itemId &&
       !ar &&
+      !valueOnly &&
       (await s.get("items", l.itemId)).itemType === "STOCK"
     ) {
       // A value-only supplier credit reduces current stock value, preserving quantity.
@@ -180,18 +201,6 @@ export async function credit(s, b) {
     out.push({
       tags: raw.tags || [],
       lineIndex: i,
-      description: l.description,
-      unitPriceMinor: l.unitPriceMinor,
-      unitOfMeasure: l.unitOfMeasure,
-      subaccountId: l.subaccountId,
-      netCurrencyMinor:
-        l.netCurrencyMinor != null ? portion("netCurrencyMinor") : net,
-      taxCurrencyMinor:
-        l.taxCurrencyMinor != null ? portion("taxCurrencyMinor") : tax,
-      totalCurrencyMinor:
-        l.totalCurrencyMinor != null
-          ? portion("totalCurrencyMinor")
-          : net + tax,
       itemId: l.itemId,
       quantity4: q,
       netMinor: net,
@@ -229,6 +238,9 @@ export async function credit(s, b) {
   entries.push(side(party.controlAccountId, control, !ar));
   const c = await s.add("credits", {
     kind: ar ? "AR_CREDIT" : "AP_CREDIT",
+    number: await nextNumber(s, SERIES[ar ? "AR_CREDIT" : "AP_CREDIT"], { manual: b.number, date: b.date }),
+    documentNumber: original.number,
+    writeOff: !!b.writeOff,
     documentId: original.id,
     partyId: party.id,
     date: b.date,
@@ -259,8 +271,17 @@ export async function credit(s, b) {
         appliedForeign,
     ),
   });
+  if (ar && !b.physicalReturn) {
+    const updated = original.lines.map((l, i) => {
+      const x = out.find((o) => o.lineIndex === i);
+      return x && l.stockDeferred ? { ...l, creditedQuantity4: (l.creditedQuantity4 || 0) + x.quantity4 } : l;
+    });
+    await s.set("documents", original.id, { lines: updated });
+  }
   await s.audit("CREDIT_POSTED", c.id);
-  return s.set("credits", c.id, { journalId: j.id, number: `CR-${c.id}` });
+  const totalTax = out.reduce((n, x) => n + (x.taxMinor || 0), 0);
+  const taxCreditNoteNumber = ar && totalTax > 0 ? await d.nextTaxNumber(s, "TAX_CREDIT_NOTE", b.date) : null;
+  return s.set("credits", c.id, { journalId: j.id, ...(taxCreditNoteNumber ? { taxCreditNoteNumber, originalTaxInvoiceNumber: original.taxInvoiceNumber || null } : {}) });
 }
 export async function creditAction(s, id, action, b) {
   const c = await s.get("credits", id),
@@ -294,11 +315,6 @@ export async function creditAction(s, id, action, b) {
   }
   if (action === "apply") {
     const inv = await s.get("documents", b.documentId);
-    if (inv.rate8 && inv.rate8 !== 100000000)
-      fail(
-        "Use a reviewed foreign-currency credit application; native credit wallets are not supported",
-        409,
-      );
     if (
       inv.kind !== (ar ? "AR_INVOICE" : "AP_BILL") ||
       inv.partyId !== party.id ||
@@ -350,33 +366,29 @@ export async function advance(s, b) {
     controlAccountId: control,
     status: "POSTED",
     reference: String(b.reference || ""),
+    number: await nextNumber(s, ar ? "AR_PREPAYMENT" : "AP_PREPAYMENT", { manual: b.number, date: b.date }),
+    jobId: b.jobId ? Number(b.jobId) : null,
   });
   const j = await d.journal(
     s,
     b.date,
-    `Advance ${p.name}`,
+    `Prepayment ${p.name}`,
     [side(a.id, value, ar), side(control, value, !ar)],
     "ADVANCE",
     r.id,
   );
-  return s.set("advances", r.id, { journalId: j.id, number: `ADV-${r.id}` });
+  return s.set("advances", r.id, { journalId: j.id });
 }
 export async function advanceAction(s, id, action, b) {
   const a = await s.get("advances", id),
     ar = arKind(a.kind),
     p = await s.get(ar ? "customers" : "suppliers", a.partyId),
     value = num(b.amountMinor, "Amount", 1);
-  if (a.status !== "POSTED") fail("Advance is not available", 409);
   await after(b.date, a.date);
   if (value > a.availableMinor) fail("Insufficient unused advance");
   let entries, inv;
   if (action === "apply") {
     inv = await s.get("documents", b.documentId);
-    if (inv.rate8 && inv.rate8 !== 100000000)
-      fail(
-        "Use a reviewed foreign-currency advance allocation; native advance wallets are not supported",
-        409,
-      );
     if (
       inv.kind !== (ar ? "AR_INVOICE" : "AP_BILL") ||
       inv.partyId !== p.id ||
@@ -434,6 +446,9 @@ export async function fulfill(s, b) {
   await d.active(s, "warehouses", b.warehouseId);
   const fx = await currencyRate(s, o.currencyCode, b.date);
   const ar = o.kind === "SALES",
+    settings = await d.controls(s),
+    grnOnly = !ar && settings.billFromGrn === true,
+    fNumber = await nextNumber(s, SERIES[ar ? "AR_DELIVERY" : "AP_RECEIPT"], { manual: b.number, date: b.date }),
     prior = await s.all("fulfillments", { orderId: o.id }),
     lines = [],
     entries = [],
@@ -465,6 +480,12 @@ export async function fulfill(s, b) {
     if (l.itemId) {
       const item = await d.active(s, "items", l.itemId);
       if (item.itemType === "STOCK") {
+        let tags = raw.tags || [];
+        if (!ar && !tags.length && item.trackingMode === "LOT") {
+          const expiry = item.shelfLifeDays ? new Date(Date.parse(b.date) + item.shelfLifeDays * 86400000).toISOString().slice(0, 10) : null;
+          tags = [{ tag: `${fNumber}-${i + 1}`, quantity: String(q / 10000), ...(expiry ? { expiryDate: expiry } : {}) }];
+          raw.tags = tags;
+        }
         cost = await d.moveStock(
           s,
           item.id,
@@ -472,9 +493,9 @@ export async function fulfill(s, b) {
           q,
           ar ? 0 : net,
           b.date,
-          `${ar ? "Delivery" : "Receipt"} order ${o.id}`,
+          `${fNumber} ${ar ? "delivery" : "receipt"} ${o.number || "order " + o.id}`,
           ar,
-          raw.tags || [],
+          tags,
         );
         if (ar && cost)
           entries.push(
@@ -506,12 +527,17 @@ export async function fulfill(s, b) {
   }
   const f = await s.add("fulfillments", {
     kind: ar ? "AR_DELIVERY" : "AP_RECEIPT",
+    number: fNumber,
     orderId: o.id,
+    orderNumber: o.number || null,
     partyId: o.partyId,
     date: b.date,
     warehouseId: Number(b.warehouseId),
+    externalRef: String(b.externalRef || ""),
     lines,
     status: "POSTED",
+    billingStatus: grnOnly ? "UNBILLED" : "BILLED",
+    totalMinor: lines.reduce((n, l) => n + l.netMinor, 0),
   });
   if (entries.length) {
     const j = await d.journal(
@@ -524,6 +550,18 @@ export async function fulfill(s, b) {
     );
     await s.set("fulfillments", f.id, { journalId: j.id });
   } else await d.openPeriod(s, b.date);
+  const complete0 = o.lines.every(
+    (l, i) =>
+      [...prior, f]
+        .flatMap((x) => x.lines)
+        .filter((x) => x.orderLineIndex === i)
+        .reduce((n, x) => n + x.quantity4, 0) === l.quantity4,
+  );
+  if (grnOnly) {
+    await s.set("orders", o.id, { status: complete0 ? "FULFILLED" : "PARTIAL" });
+    await s.audit("GOODS_RECEIVED", f.id);
+    return s.get("fulfillments", f.id);
+  }
   const inv = await d.document(
     s,
     {
@@ -649,6 +687,7 @@ export async function checkout(s, b) {
       {
         ...b,
         kind: "AR_INVOICE",
+        docType: "CASH_SALE",
         warehouseId: se.warehouseId,
         dueDate: b.date,
       },
@@ -668,8 +707,7 @@ export async function checkout(s, b) {
         partyId: posted.partyId,
         date: b.date,
         cashAccountId: t.cashAccountId,
-        bankRef: t.bankRef || b.bankRef || b.reference,
-        paymentMethod: t.paymentMethod || b.paymentMethod,
+        bankRef:t.bankRef||b.bankRef||b.reference,paymentMethod:t.paymentMethod||b.paymentMethod,
         allocations: [{ documentId: posted.id, amountMinor: value }],
       }),
     );
@@ -923,11 +961,19 @@ export async function requisition(s, b) {
     if (q <= 0) fail("Quantity must be positive");
     lines.push({
       itemId: Number(l.itemId),
+      description: String(l.description || ""),
       quantity: q / 10000,
       unitPriceMinor: num(l.unitPriceMinor, "Estimated unit price", 1),
+      neededDate: l.neededDate ? date(l.neededDate) : b.neededDate ? date(b.neededDate) : null,
     });
   }
+  const totalMinor = lines.reduce((n, l) => n + round(BigInt(l.unitPriceMinor) * BigInt(scaled(String(l.quantity))), 10000), 0);
   return s.add("requisitions", {
+    number: await nextNumber(s, SERIES.REQUISITION, { manual: b.number, date: b.date }),
+    jobId: b.jobId ? Number(b.jobId) : null,
+    costCategory: b.costCategory ? String(b.costCategory).toUpperCase() : null,
+    totalMinor,
+    neededDate: b.neededDate ? date(b.neededDate) : null,
     date: b.date,
     name: text(b.name, "Requisition"),
     lines,
@@ -940,6 +986,9 @@ export async function requisitionAction(s, id, action, b) {
   if (action === "approve") {
     if (r.status !== "DRAFT" || r.createdBy === s.userId)
       fail("Independent approval required");
+    const limit = (await d.controls(s)).poApprovalLimitMinor;
+    if (limit != null && (r.totalMinor || 0) > limit && s.authUser?.role !== "ADMIN")
+      fail(`Requisitions above ${(limit / 100).toLocaleString()} need director (administrator) approval`, 403);
     return s.set("requisitions", id, {
       status: "APPROVED",
       approvedBy: s.userId,
@@ -953,8 +1002,11 @@ export async function requisitionAction(s, id, action, b) {
         kind: "PURCHASE",
         partyId: b.supplierId,
         date: date(b.date),
-        lines: r.lines,
-        notes: `Requisition ${id}`,
+        lines: r.lines.map((l) => ({ ...l, quantity: String(l.quantity) })),
+        notes: `Requisition ${r.number || id}`,
+        requisitionId: id,
+        jobId: r.jobId || undefined,
+        costCategory: r.costCategory || undefined,
       },
       null,
     );
@@ -998,15 +1050,8 @@ export async function chequeAction(s, id, action, b) {
   await after(b.date, c.date);
   text(b.reason, "Reason");
   if (action === "clear" && c.status === "ISSUED") {
-    const canonicalMatch = (
-      await s.all("bankMatches", { bankAccountId: c.bankAccountId })
-    ).some(
-      (m) =>
-        m.status === "ACTIVE" &&
-        m.erpItems.some((i) => i.journalId === pay.journalId),
-    );
-    if (
-      !canonicalMatch &&
+    const canonicalMatch=(await s.all('bankMatches',{bankAccountId:c.bankAccountId})).some(m=>m.status==='ACTIVE'&&m.erpItems.some(i=>i.journalId===pay.journalId));
+    if (!canonicalMatch&&
       !(
         await s.all("bankLines", {
           bankAccountId: c.bankAccountId,
@@ -1057,13 +1102,10 @@ export async function bankImport(s, b) {
   await s.audit("STATEMENT_IMPORTED", rows[0].id);
   return { imported: rows.length, rows };
 }
-export async function autoMatch(s, b) {
-  const { MatchingEngine } = await import("./bank-recon.js");
-  return MatchingEngine.run(s, Number(b.bankAccountId));
-}
+export async function autoMatch(s,b){const {MatchingEngine}=await import('./bank-recon.js');return MatchingEngine.run(s,Number(b.bankAccountId));}
 export async function reverseJournal(s, id, b) {
   const j = await s.get("journals", id);
-  await bankReference.assertJournalMutable(s, id);
+  await bankReference.assertJournalMutable(s,id);
   if (j.sourceType !== "MANUAL_JOURNAL" || j.reversalJournalId)
     fail("Only unreversed manual journals use this action");
   await after(b.date, j.entryDate);
@@ -1362,7 +1404,7 @@ export async function valueAdjustment(s, b) {
 }
 export async function reverseBank(s, id, b) {
   const r = await s.get("expenses", id);
-  await bankReference.assertJournalMutable(s, r.journalId);
+  await bankReference.assertJournalMutable(s,r.journalId);
   if (r.entityType !== "BANK" || r.status !== "POSTED")
     fail("Only posted bank movements can be reversed");
   await after(b.date, r.date);
@@ -1501,24 +1543,11 @@ export async function foreignSettlement(s, b) {
     status: "POSTED",
     reference: String(b.reference || ""),
   });
-  const ref = await bankReference.captureReference(s, b, {
-    sourceCollection: "settlements",
-    sourceId: r.id,
-    glAccountId: a.id,
-    amountMinor: paid,
-    nativeAmountMinor: foreign,
-    direction: ar ? "IN" : "OUT",
-    partyId: p.id,
-    kind: b.kind,
-    date: b.date,
-  });
-  await s.set("settlements", r.id, bankReference.referenceFields(ref));
+  const ref=await bankReference.captureReference(s,b,{sourceCollection:"settlements",sourceId:r.id,glAccountId:a.id,amountMinor:paid,nativeAmountMinor:foreign,direction:ar?"IN":"OUT",partyId:p.id,kind:b.kind,date:b.date});
+  await s.set("settlements",r.id,bankReference.referenceFields(ref));
   const j = await d.journal(s, b.date, `FX ${b.kind}`, entries, b.kind, r.id);
-  await s.set("bankReferences", ref.id, { journalId: j.id, status: "POSTED" });
-  return s.set("settlements", r.id, {
-    journalId: j.id,
-    number: ref.documentNumber,
-  });
+  await s.set("bankReferences",ref.id,{journalId:j.id,status:"POSTED"});
+  return s.set("settlements", r.id, { journalId: j.id, number: ref.documentNumber });
 }
 export async function revalue(s, b) {
   date(b.date);
@@ -1870,9 +1899,4 @@ export async function posReturn(s, b) {
   await s.audit("POS_RETURNED", r.id);
   return r;
 }
-export async function bankCandidates(s, id) {
-  const { candidates } = await import("./bank-recon.js");
-  const line = await s.get("bankLines", id),
-    bank = await s.get("bankAccounts", line.bankAccountId);
-  return { statementId: id, rows: await candidates(s, line, bank) };
-}
+export async function bankCandidates(s,id){const {candidates}=await import('./bank-recon.js');const line=await s.get('bankLines',id),bank=await s.get('bankAccounts',line.bankAccountId);return {statementId:id,rows:await candidates(s,line,bank)};}

@@ -1,42 +1,19 @@
-import { FinancialStatement } from "../FinancialStatement";
 import React, { useState } from "react";
-import { ReportGridResults } from "./ReportGridResults";
+import {ReportGridResults} from "./ReportGridResults";
 import catalog from "./catalog.json";
 import { ReportDef } from "./engine";
 import { api, day, Row } from "../client";
 const definitions = catalog.reports as unknown as ReportDef[];
-export function ReportCenter({
-  company,
-  side,
-  reportGroup,
-}: {
-  company: Row;
-  side?: string;
-  reportGroup?: string;
-}) {
-  const available = reportGroup
-    ? definitions.filter((d) =>
-        reportGroup === "Banking"
-          ? d.id.startsWith("bank-")
-          : d.module === reportGroup,
-      )
-    : side
-      ? definitions.filter((d) =>
-          side === "AR"
-            ? /receiv|customer|sales/i.test(d.module)
-            : /payab|supplier|purchas/i.test(d.module),
-        )
-      : definitions;
-  const [selected, setSelected] = useState((available[0] || definitions[0]).id),
+export function ReportCenter({ company }: { company: Row }) {
+  const [selected, setSelected] = useState(definitions[0].id),
     [from, setFrom] = useState(day().slice(0, 4) + "-01-01"),
     [to, setTo] = useState(day()),
     [data, setData] = useState<Row[]>([]),
     [summary, setSummary] = useState<Row>({}),
-    [nativeReport, setNativeReport] = useState<Row | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [loaded, setLoaded] = useState(false),
-    [appliedPeriod, setAppliedPeriod] = useState(""),
+    [appliedPeriod,setAppliedPeriod]=useState(""),
     [compare, setCompare] = useState("");
   const def = definitions.find((d) => d.id === selected)!;
   const generated: ReportDef =
@@ -86,7 +63,6 @@ export function ReportCenter({
           def.statement ||
           (def.kind === "customer-statement" ? "ar-statement" : "tax");
         const report = await api(`/reports/${kind}?${query}`);
-        setNativeReport(report);
         const normalize = (rows: Row[]) =>
           rows.map((r: Row) =>
             Object.fromEntries(
@@ -166,9 +142,7 @@ export function ReportCenter({
         setData(rows);
         setSummary(
           Object.fromEntries(
-            Object.entries(report).filter(
-              ([k]) => !["rows", "statementRows"].includes(k),
-            ),
+            Object.entries(report).filter(([k]) => k !== "rows"),
           ),
         );
       }
@@ -185,7 +159,7 @@ export function ReportCenter({
       <div className="card">
         <h2>Business report catalog</h2>
         <p>
-          {available.length} report definitions from your original KRUXUS
+          {definitions.length} report definitions from your original KRUXUS
           project. Select a report, set dates, then run.
         </p>
         <div className="record-toolbar">
@@ -200,9 +174,9 @@ export function ReportCenter({
               setCompare("");
             }}
           >
-            {[...new Set(available.map((d) => d.module))].map((module) => (
+            {[...new Set(definitions.map((d) => d.module))].map((module) => (
               <optgroup label={module} key={module}>
-                {available
+                {definitions
                   .filter((d) => d.module === module)
                   .map((d) => (
                     <option value={d.id} key={d.id}>
@@ -259,27 +233,7 @@ export function ReportCenter({
         )}
         {error && <p role="alert">{error}</p>}
       </div>
-      {loaded &&
-        (def.statement === "profit-loss" &&
-        nativeReport &&
-        !(compare && compare !== "none") &&
-        !def.compare ? (
-          <FinancialStatement
-            report={nativeReport}
-            company={company}
-            period={appliedPeriod}
-          />
-        ) : (
-          <ReportGridResults
-            key={`${company.id}:${def.id}`}
-            def={generated}
-            data={data}
-            company={company}
-            summary={summary}
-            period={appliedPeriod}
-            busy={busy}
-          />
-        ))}
+      {loaded&&<ReportGridResults key={`${company.id}:${def.id}`} def={generated} data={data} company={company} summary={summary} period={appliedPeriod} busy={busy}/>}
     </>
   );
 }
