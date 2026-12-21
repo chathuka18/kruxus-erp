@@ -1,0 +1,31 @@
+✔ AR payments reject missing refs, normalise accepted variants and rollback failures (3831.480216ms)
+✔ bank drafts and manual bank journals require refs at save (153.897063ms)
+✔ duplicate ref+bank+amount is blocked and supervisor reason retained (186.163242ms)
+✔ CSV import preview, duplicates, original retention and balance control (226.000165ms)
+✔ row errors remain explicit and valid rows need confirmation (96.505697ms)
+✔ exact reference matching is automatic and amount-only ambiguity remains suggested (372.358213ms)
+✔ tolerance difference posts bank charges and reconciles net bank amount (204.613576ms)
+✔ one deposit groups three receipts by shared slip without reusing items (288.542069ms)
+✔ create receipt from statement posts and matches atomically (251.242918ms)
+✔ second-person close snapshots reports and locks original payment reversal (357.655844ms)
+✔ difference blocks submission and unused imports can be undone (144.912112ms)
+✔ CAMT XML and MT940 parse balances and reject DTD (115.054416ms)
+✔ issued cheques use unused book leaves and cleared cheque matches by number (241.12835ms)
+✔ foreign-currency bank amounts reconcile in bank currency while GL is in base (237.784575ms)
+✔ split clearing proposes and manually matches two bank lines to one ERP item (233.461045ms)
+✔ unmatching a tolerance match reverses its charge adjustment (269.046085ms)
+✔ auto-post charge rules create one entry; unidentified receipt resolves without second bank movement (408.401805ms)
+✔ Excel import and signed amounts use saved mappings (132.126203ms)
+✔ read-only banking user cannot mutate, approve, or see other company (935.280922ms)
+✔ concurrent manual matches cannot consume one ERP item twice (289.684404ms)
+✔ changed reconciliation requires resubmission and latest reopening unlocks matching (553.924995ms)
+BANK_500_LINE_MS 6705
+✔ 500-line exact-reference batch matches without ambiguity or reuse (8437.585284ms)
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 19851.413194

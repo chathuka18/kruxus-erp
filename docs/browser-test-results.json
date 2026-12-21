@@ -1,0 +1,22 @@
+{
+  "steps": [
+    "Login runs the company upgrade automatically",
+    "Seeded PO → GRN, production batch, invoices and GIN through the API",
+    "Management dashboard shows KPIs, trend and top lists",
+    "Clicking a segment opens its hub with transactions, profiles and reports",
+    "One top search box finds records, screens and reports as you type",
+    "Column header menu filters live (Acumatica style), invoice amounts shown in the inquiry",
+    "AR receipt auto-allocates to invoices; the remainder becomes a prepayment",
+    "P&L, balance sheet and trial balance render in standard format with GL drill-down",
+    "Production, GIN and bill-from-GRN screens work end to end",
+    "Invoice opens as a document with Post/actions inside and an IRD-format tax invoice print",
+    "Sales order shows stock availability per line and converts to an invoice from the document toolbar",
+    "Sequence numbering, one-page bank reconciliation and business profile settings render",
+    "Business reports, month-end checklist and full item form render",
+    "Admin activates Projects; access guide offers team templates",
+    "IOU settled with receipt, balance refunded and closed from the IOU screen",
+    "Job workspace bills a milestone and shows live job P&L, budget vs actual and ETC/EAC",
+    "Project dashboards, project reports, Projects workspace and job field on AP bills"
+  ],
+  "errors": []
+}
