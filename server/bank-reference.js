@@ -76,6 +76,16 @@ export async function captureReference(s, body, meta) {
   let method = String(
     body.paymentMethod || body.payment_method || (bank ? "TRANSFER" : "CASH"),
   ).toUpperCase();
+  // A company payment method (Cash management › Payment methods) maps to its means.
+  if (s.all) {
+    const pm = (await s.all("paymentMethods", { code: method }))[0];
+    if (pm) {
+      if (pm.isActive === false) fail(`Payment method ${pm.code} is inactive`);
+      if (direction === "OUT" && pm.useInAP === false) fail(`Payment method ${pm.code} is not used for payments`);
+      if (direction === "IN" && pm.useInAR === false) fail(`Payment method ${pm.code} is not used for receipts`);
+      method = pm.means === "CASH" ? "CASH" : pm.means;
+    }
+  }
   if (
     !["TRANSFER", "CHEQUE", "CARD", "CASH_DEPOSIT", "DIRECT_DEBIT", "CASH"].includes(
       method,

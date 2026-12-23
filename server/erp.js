@@ -7,7 +7,7 @@ import * as d from "./domain.js";
 import * as enterprise from "./enterprise.js";
 import { nextNumber, SERIES } from "./numbering.js";
 
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 22;
 // Business profiles switch whole areas on or off; every flag can be changed afterwards.
 export const BUSINESS = {
   GENERAL: { enableInventory: true, enableManufacturing: false, enablePos: false, enableService: false, enableDispatch: false, enableBatches: true },
@@ -39,6 +39,8 @@ const ACCOUNTS = [
   ["1520", "Prepaid expenses (deferred)", "ASSET", "DEBIT", null, "OTHER_CURRENT_ASSET"],
   ["1550", "Employee IOUs and advances", "ASSET", "DEBIT", null, "OTHER_CURRENT_ASSET"],
   ["2350", "Withholding tax payable", "LIABILITY", "CREDIT", null, "CURRENT_LIABILITY"],
+  ["2360", "SSCL payable", "LIABILITY", "CREDIT", null, "CURRENT_LIABILITY"],
+  ["6720", "Social security contribution levy (SSCL)", "EXPENSE", "DEBIT", null, "ADMIN_EXPENSE"],
   ["2450", "Refundable deposits", "LIABILITY", "CREDIT", null, "CURRENT_LIABILITY"],
   ["2700", "Deferred revenue", "LIABILITY", "CREDIT", null, "CURRENT_LIABILITY"],
   ["4950", "Gain / loss on disposal of fixed assets", "INCOME", "CREDIT", null, "OTHER_INCOME"],

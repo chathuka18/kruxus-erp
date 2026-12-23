@@ -1,5 +1,5 @@
 // 1.9 structure: classes, cash management, fixed assets, write-offs, ageing,
-// attachments and Excel/CSV master import (CWS blueprint scenarios).
+// attachments and Excel/CSV master import (standard ERP blueprint scenarios).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";

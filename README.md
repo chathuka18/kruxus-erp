@@ -1,6 +1,10 @@
 # KRUXUS — MERN source project
 
-**Current release: 2.0.0.** Multi-tenant platform (one database per client), roles and company access, enable/disable features per company, approval maps (multistage, parallel, conditional, delegation, My approvals), automation schedules, opening-balance imports, decision dashboard and go-live checklist. Read [docs/RELEASE-2.0.md](docs/RELEASE-2.0.md).
+**Current release: 2.2.0.** Bins inside warehouses (put-away, serial-by-bin search, pick rules, QC bins), approved stock adjustments, store-keeper goods receipts, zero-rated/exempt VAT lines and SSCL accrual. Read [docs/RELEASE-2.2.md](docs/RELEASE-2.2.md).
+
+**2.1.0:** Cheque printing on CTS leaves with calibrated layouts, payment methods from one master, and provider licence controls per tenant (features, companies, users, expiry). Read [docs/RELEASE-2.1.md](docs/RELEASE-2.1.md).
+
+**2.0.0:** Multi-tenant platform (one database per client), roles and company access, enable/disable features per company, approval maps (multistage, parallel, conditional, delegation, My approvals), automation schedules, opening-balance imports, decision dashboard and go-live checklist. Read [docs/RELEASE-2.0.md](docs/RELEASE-2.0.md).
 
 **Release 1.9.0.** Standard ERP structure: every workspace ordered Transactions / Processes / Inquiries / Reports / Profiles / Preferences; new Fixed assets and Cash management workspaces; classes, entry types, reason codes, deferral codes; attachments on every record; Excel/CSV data import with templates. Read [docs/RELEASE-1.9.md](docs/RELEASE-1.9.md).
 

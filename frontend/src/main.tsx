@@ -17,6 +17,8 @@ import { ErpReports } from "./ErpReports";
 import { SegmentHub } from "./SegmentHub";
 import { SearchBox } from "./SearchBox";
 import { workspaces } from "./WorkspaceNav";
+import { printCheque } from "./Cheque";
+import { BinStock } from "./Bins";
 import { TenantConsole, AccessCenter, Features, ApprovalMaps, MyApprovals, ApprovalPanel, approvalEntity, NotificationBell, Automation, Checklist, Cockpit } from "./Platform";
 import { DataImport, DepreciationRun, ConvertPurchases, FaReports, WriteOff, Ageing, BalanceByGl, RunRecognition } from "./Structure";
 import { JobForm, BudgetForm, IouForm, TimesheetForm, IssueForm, AllocationForm, JobScreen, IouScreen, ProjectRecord, ProjectDashboard, ProjectReports, AccessGuide } from "./Projects";
@@ -305,6 +307,8 @@ function Form({
         [
           "adjustment",
           "transfer",
+          "bin-move",
+          "stockAdjustments",
           "repairReservations",
           "action:repairs/return-part",
           "action:repairs/parts",
@@ -1078,7 +1082,7 @@ function App() {
     if (user && company) {
       localStorage.setItem("kruxus_mern_company", String(company.id));
       (async () => {
-        if (user.role === "ADMIN" && (company.schemaVersion || 15) < 20) {
+        if (user.role === "ADMIN" && (company.schemaVersion || 15) < 22) {
           try {
             await api("/erp/upgrade", { companyId: company.id });
             setCompanies(await api("/companies"));
@@ -1160,6 +1164,8 @@ function App() {
     const workflow = [
       "adjustment",
       "transfer",
+      "bin-move",
+      "sscl-accrual",
       "journal",
       "bank",
       "pos",
@@ -1194,6 +1200,21 @@ function App() {
       return;
     }
     if (kind === "orders" && name === "invoice") { setPanel({ kind: "custom:so-invoice", record: { ...r, __manual: seqModes.AR_INVOICE === "MANUAL" } }); return; }
+    if (name === "print-cheque" || name === "test-print") {
+      try {
+        if (name === "test-print") { printCheque(await api(`/cheques/test/${r.id}?companyId=${company!.id}`)); return; }
+        const c = await api(`/cheques/data?companyId=${company!.id}&sourceType=${kind}&id=${r.id}`);
+        const again = c.prints.length > 0;
+        const reason = again ? window.prompt(`Cheque ${c.chequeNumber} was already printed ${c.prints.length} time(s). Reprinting needs banking approval rights and a reason (e.g. printer jam; keep the spoilt leaf):`) : "";
+        if (again && !reason) return;
+        const when = window.prompt(`Cheque ${c.chequeNumber} · ${c.payee} · ${c.amountFigures}\nCheque date (YYYY-MM-DD). Change it only for a post-dated cheque:`, c.date);
+        if (!when) return;
+        const crossed = window.confirm("Cross the cheque A/C PAYEE?\nOK = crossed (recommended), Cancel = open cheque");
+        const done = await perform("/cheques/print", { sourceType: kind, sourceId: r.id, chequeDate: when, crossed, reason: reason || undefined });
+        printCheque(done);
+      } catch (e: any) { setError(e.message); }
+      return;
+    }
     if (kind === "requisitions" && name === "order") {
       const sups = (data.suppliers || []).filter((x: Row) => x.isActive !== false);
       const answer = window.prompt(`Supplier code for the purchase order (${sups.slice(0, 8).map((x: Row) => x.code).join(", ")}${sups.length > 8 ? ", …" : ""})`);
@@ -1364,7 +1385,7 @@ function App() {
   const moduleFor = (kind: string, r?: Row): string => {
     if (views[kind] && views[kind].resource !== kind) return moduleFor(views[kind].resource, r || { kind: views[kind].defaults?.kind });
     if (kind.startsWith("ws-")) return "__ANY__";
-    const extra: Record<string, string> = { tenants: "CONTROLS", "users-access": "CONTROLS", roles: "CONTROLS", features: "CONTROLS", approvalMaps: "CONTROLS", automationSchedules: "CONTROLS", implementation: "CONTROLS", customerClasses: "SALES", vendorClasses: "PURCHASES", paymentMethods: "BANKING", entryTypes: "BANKING", reasonCodes: "INVENTORY", itemClasses: "INVENTORY", deferralCodes: "FINANCE", cashTransactions: "BANKING", fundTransfers: "BANKING", arWriteOffs: "SALES", faTransactions: "ASSETS", faDepreciationRuns: "ASSETS", "fa-depreciation": "ASSETS", "fa-convert": "ASSETS", "fa-reports": "ASSETS", "ar-write-off": "SALES", "ar-ageing": "SALES", "ap-ageing": "PURCHASES", "ar-balance-gl": "SALES", "ap-balance-gl": "PURCHASES", "run-recognition": "FINANCE", "data-import": "CONTROLS", productionBatches: "INVENTORY", unitsOfMeasure: "INVENTORY", "stock-dashboard": "INVENTORY", dispatches: "INVENTORY", priceLists: "SALES", currencies: "FINANCE", statements: "REPORTS", "erp-reports": "REPORTS", "month-end": "REPORTS", "control-settings": "CONTROLS", sequences: "CONTROLS", "bank-rec": "BANKING", boms: "INVENTORY", "project-dashboard": "PROJECTS", "project-reports": "PROJECTS", jobs: "PROJECTS", jobBudgets: "PROJECTS", ious: "PROJECTS", timesheets: "PROJECTS", jobIssues: "PROJECTS", jobAllocations: "PROJECTS", resources: "PROJECTS", jobCostCategories: "PROJECTS", "access-guide": "CONTROLS", applications: String(r?.kind || "").startsWith("AP") ? "PURCHASES" : "SALES" };
+    const extra: Record<string, string> = { chequeLayouts: "BANKING", chequePrints: "BANKING", tenants: "CONTROLS", "users-access": "CONTROLS", roles: "CONTROLS", features: "CONTROLS", approvalMaps: "CONTROLS", automationSchedules: "CONTROLS", implementation: "CONTROLS", customerClasses: "SALES", vendorClasses: "PURCHASES", paymentMethods: "BANKING", entryTypes: "BANKING", reasonCodes: "INVENTORY", itemClasses: "INVENTORY", deferralCodes: "FINANCE", cashTransactions: "BANKING", fundTransfers: "BANKING", arWriteOffs: "SALES", faTransactions: "ASSETS", faDepreciationRuns: "ASSETS", "fa-depreciation": "ASSETS", "fa-convert": "ASSETS", "fa-reports": "ASSETS", "ar-write-off": "SALES", "ar-ageing": "SALES", "ap-ageing": "PURCHASES", "ar-balance-gl": "SALES", "ap-balance-gl": "PURCHASES", "run-recognition": "FINANCE", "data-import": "CONTROLS", productionBatches: "INVENTORY", unitsOfMeasure: "INVENTORY", "stock-dashboard": "INVENTORY", dispatches: "INVENTORY", priceLists: "SALES", currencies: "FINANCE", statements: "REPORTS", "erp-reports": "REPORTS", "month-end": "REPORTS", "control-settings": "CONTROLS", sequences: "CONTROLS", "bank-rec": "BANKING", boms: "INVENTORY", "project-dashboard": "PROJECTS", "project-reports": "PROJECTS", jobs: "PROJECTS", jobBudgets: "PROJECTS", ious: "PROJECTS", timesheets: "PROJECTS", jobIssues: "PROJECTS", jobAllocations: "PROJECTS", resources: "PROJECTS", jobCostCategories: "PROJECTS", "access-guide": "CONTROLS", applications: String(r?.kind || "").startsWith("AP") ? "PURCHASES" : "SALES" };
     if (extra[kind]) return extra[kind];
     return legacyModule(kind, r);
   };
@@ -1409,6 +1430,7 @@ function App() {
                         "stockMoves",
                         "adjustment",
                         "transfer",
+                        "bins", "bin-move", "bin-stock", "binMoves", "stockAdjustments",
                       ].includes(kind)
                     ? "INVENTORY"
                     : ["accounts", "periods", "journals", "journal"].includes(
@@ -1618,6 +1640,7 @@ function App() {
             "deferralCodes",
             "assets",
             "cashTransactions",
+            "chequeLayouts",
           ].includes(kind) &&
           (!r.status || r.status === "DRAFT") &&
           kind !== "periods" && (
@@ -1684,6 +1707,9 @@ function App() {
         {write && kind === "assets" && r.status === "DRAFT" && b("capitalize")}
         {write && kind === "assets" && r.status === "ACTIVE" && b("depreciate")}
         {write && kind === "assets" && ["ACTIVE", "FULLY_DEPRECIATED"].includes(r.status) && <>{b("dispose")}{b("transfer")}{Number(r.quantity || 1) > 1 && b("split")}</>}
+        {can("BANKING", "canWrite") && ((kind === "settlements" && r.kind === "AP_PAYMENT" && r.status === "POSTED") || (kind === "cashTransactions" && r.status === "RELEASED" && r.direction === "DISBURSEMENT")) && r.paymentMethod === "CHEQUE" && b("print-cheque", r.chequePrintCount ? "Reprint cheque" : "Print cheque")}
+        {write && kind === "chequeLayouts" && b("test-print", "Test print")}
+        {write && kind === "stockAdjustments" && r.status === "DRAFT" && <>{b("post")}{b("cancel")}</>}
         {write && kind === "cashTransactions" && r.status === "DRAFT" && b("release")}
         {write && kind === "cashTransactions" && r.status === "RELEASED" && b("void")}
         {write && kind === "bankLines" && r.status === "UNMATCHED" && (
@@ -1799,7 +1825,7 @@ function App() {
     if (["revaluations", "exchangeRates", "foreign-settlement"].includes(id)) return flags.enableMultiCurrency === false;
     if (["approvalMaps"].includes(id)) return off("enableApprovalMaps");
     if (["automationSchedules"].includes(id)) return off("enableAutomation");
-    if (["ws-inventory", "stocks", "stockMoves", "stockTags", "stockCounts", "adjustment", "transfer", "value-adjustment", "stock-dashboard"].includes(id)) return off("enableInventory");
+    if (["ws-inventory", "stocks", "stockMoves", "stockTags", "stockCounts", "adjustment", "transfer", "value-adjustment", "stock-dashboard", "bins", "bin-move", "bin-stock", "binMoves", "stockAdjustments"].includes(id)) return off("enableInventory");
     return false;
   };
   const allowed = (id: string) => !featureOff(id) && allowedBase(id);
@@ -1814,7 +1840,7 @@ function App() {
           <p>Sign in to your business workspace</p>
           <label>
             Tenant code <small className="muted">(blank for the main tenant)</small>
-            <input name="tenant" defaultValue={localStorage.getItem("kruxus_tenant") || ""} autoComplete="organization" placeholder="e.g. cws" />
+            <input name="tenant" defaultValue={localStorage.getItem("kruxus_tenant") || ""} autoComplete="organization" placeholder="e.g. lakrasa" />
           </label>
           <label>
             Email
@@ -1852,7 +1878,7 @@ function App() {
           </div>
         </div>
         <WorkspaceNav view={view} scope={`kruxus:${user.id}:${company?.id}`} allowed={allowed}/>
-        <div className="sidebar-foot">KRUXUS 2.0.0{refreshing ? " · refreshing…" : ""}</div>
+        <div className="sidebar-foot">KRUXUS 2.2.0{refreshing ? " · refreshing…" : ""}</div>
       </aside>
       <main>
         <header className="topbar">
@@ -2002,6 +2028,8 @@ function App() {
                 <SegmentHub id={view.slice(3)} data={data} allowed={allowed} currency={company?.baseCurrency || "LKR"} />
               ) : view === "tenants" ? (
                 <TenantConsole />
+              ) : view === "bin-stock" ? (
+                <BinStock company={company!} data={data} onMove={can("INVENTORY", "canWrite") ? () => navigate("bin-move") : undefined} />
               ) : view === "users-access" || view === "roles" ? (
                 <AccessCenter company={company!} data={data} perform={perform} />
               ) : view === "features" ? (
@@ -2249,18 +2277,22 @@ function App() {
                 </>
               ) : (
                 <>
-                  {["adjustment", "transfer", "pos"].includes(view) && (
+                  {["adjustment", "transfer", "pos", "bin-move", "sscl-accrual"].includes(view) && (
                     <div className="card">
                       <p>
                         {view === "pos"
                           ? "Cash checkout creates and posts an invoice and its allocated receipt together. Choose the cash or card-clearing GL account."
                           : view === "transfer"
-                            ? "Transfers preserve total stock value and do not create a profit or loss."
+                            ? "Transfers preserve total stock value and do not create a profit or loss. Name the bins when the warehouses use bins."
+                            : view === "bin-move"
+                              ? "Moves stock between bins of one warehouse (put-away, refilling the display, sending a unit to inspection). No value or GL change; every move is logged in the Bin movement log."
+                              : view === "sscl-accrual"
+                                ? "Posts Dr 6720 SSCL levy / Cr 2360 SSCL payable on the month's turnover (standard, zero-rated and exempt sales net of credit notes), once per month. The VAT return summary shows the same base."
                             : "Enter opening stock once. Issues use stored FIFO/WAC costs; receipts require their actual total cost."}
                       </p>
                     </div>
                   )}
-                  {!["pos", "transfer"].includes(view) && (
+                  {!["pos", "transfer", "bin-move", "sscl-accrual"].includes(view) && (
                     <Table
                       key={`${view}-${company?.id}`}
                       rows={rows}

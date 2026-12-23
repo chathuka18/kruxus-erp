@@ -271,11 +271,28 @@ export async function erpDataset(s, kind, q = {}) {
       }
       if (kind === "vatOutput") return out.map(({ month, ...r }) => r);
       if (kind === "vatInput") return inp.map(({ month, ...r }) => r);
-      const months = [...new Set([...out, ...inp].map((r) => r.month))].sort();
+      // 2.2: zero-rated and exempt supplies, and the SSCL base (turnover).
+      const split = new Map();
+      const bump = (m, k, v) => { const r = split.get(m) || { standard: 0, zero: 0, exempt: 0 }; r[k] += v; split.set(m, r); };
+      const rateOf = new Map((await s.all("taxRates")).map((t) => [t.id, t]));
+      const classify = (l) => {
+        const t = rateOf.get(Number(l.taxRateId));
+        if ((l.taxCategory || t?.taxCategory) === "EXEMPT" || !l.taxRateId) return "exempt";
+        return (l.taxMinor || 0) === 0 && (t ? t.rateBasisPoints === 0 : true) ? "zero" : "standard";
+      };
+      for (const x of b.documents.filter(live)) if (x.kind === "AR_INVOICE") for (const l of x.lines || []) bump(x.date.slice(0, 7), classify(l), l.netMinor || 0);
+      for (const c of b.credits.filter((x) => x.journalId && x.date >= from && x.date <= to && x.kind === "AR_CREDIT")) {
+        const orig = b.documents.find((x) => x.id === c.documentId);
+        for (const l of c.lines || []) bump(c.date.slice(0, 7), classify({ ...(orig?.lines?.[l.lineIndex] || {}), taxMinor: l.taxMinor }), -(l.netMinor || 0));
+      }
+      const ssclBp = Number.isFinite(Number(q.ssclRateBasisPoints)) ? Number(q.ssclRateBasisPoints) : 250;
+      const months = [...new Set([...out, ...inp].map((r) => r.month).concat([...split.keys()]))].sort();
       return months.map((m) => {
         const o = out.filter((r) => r.month === m), i = inp.filter((r) => r.month === m);
         const sum = (rows, k) => rows.reduce((n, r) => n + r[k], 0);
-        return { month: m, taxableSalesMinor: sum(o, "valueExclVatMinor"), outputVatMinor: sum(o, "vatMinor"), taxablePurchasesMinor: sum(i, "valueExclVatMinor"), inputVatMinor: sum(i, "vatMinor"), vatPayableMinor: sum(o, "vatMinor") - sum(i, "vatMinor"), salesDocuments: o.length, purchaseDocuments: i.length };
+        const sp = split.get(m) || { standard: 0, zero: 0, exempt: 0 };
+        const turnover = sp.standard + sp.zero + sp.exempt;
+        return { month: m, taxableSalesMinor: sum(o, "valueExclVatMinor"), outputVatMinor: sum(o, "vatMinor"), zeroRatedSalesMinor: sp.zero, exemptSalesMinor: sp.exempt, taxablePurchasesMinor: sum(i, "valueExclVatMinor"), inputVatMinor: sum(i, "vatMinor"), vatPayableMinor: sum(o, "vatMinor") - sum(i, "vatMinor"), turnoverMinor: turnover, ssclRatePct: ssclBp / 100, ssclMinor: Math.round((turnover * ssclBp) / 10000), salesDocuments: o.length, purchaseDocuments: i.length };
       });
     }
     default: return null;

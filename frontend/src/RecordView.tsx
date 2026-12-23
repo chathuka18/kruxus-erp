@@ -7,7 +7,7 @@ import { api, label, money, Row } from "./client";
 import { DocumentPrint, PaymentPrint, CreditPrint } from "./DocumentPrint";
 import { DeliveryNote } from "./ErpForms";
 
-const PRIMARY = ["Release", "Place in service", "Depreciate", "Post", "Confirm", "Create invoice", "Edit", "Create GIN", "Create bill", "Receive", "Pay", "Issue", "Complete", "Approve", "Apply", "Order", "Capitalize", "Close"];
+const PRIMARY = ["Release", "Place in service", "Depreciate", "Post", "Confirm", "Create invoice", "Edit", "Create GIN", "Create bill", "Receive", "Pay", "Issue", "Complete", "Approve", "Apply", "Order", "Capitalize", "Close", "Print cheque", "Reprint cheque", "Test print"];
 const textOf = (n: any): string => (n == null || typeof n === "boolean" ? "" : typeof n === "string" || typeof n === "number" ? String(n) : Array.isArray(n) ? n.map(textOf).join("") : n.props ? textOf(n.props.children) : "");
 function flatten(node: any): React.ReactElement[] {
   const out: React.ReactElement[] = [];
@@ -83,7 +83,7 @@ export function AvailabilityDialog({ data, item, onClose }: { data: Row; item: R
 }
 
 // ---------- record view ----------
-const SKIP = new Set(["depreciationMonths", "dataBase64", "sourceLineIndex", "sourceJournalId", "lastDepreciationJournalId", "disposalJournalId", "voidJournalId", "depreciable", "id", "companyId", "version", "_id", "lines", "allocations", "issues", "editors", "tags", "clearedKeys", "permissions", "procurementSource", "rmLines", "packingLines", "components", "fulfillmentIds", "invoiceIds", "memberIds", "passwordHash", "updatedBy", "updatedAt", "lastUsedAt", "kind", "status", "number", "deleted", "rate8", "journalId", "totalCurrencyMinor", "outstandingCurrencyMinor", "netCurrencyMinor", "taxCurrencyMinor", "reversalJournalId", "completionJournalId", "advanceId", "convertedId", "creditWarning", "supplierInvoiceKey"]);
+const SKIP = new Set(["quantity4", "depreciationMonths", "dataBase64", "sourceLineIndex", "sourceJournalId", "lastDepreciationJournalId", "disposalJournalId", "voidJournalId", "depreciable", "id", "companyId", "version", "_id", "lines", "allocations", "issues", "editors", "tags", "clearedKeys", "permissions", "procurementSource", "rmLines", "packingLines", "components", "fulfillmentIds", "invoiceIds", "memberIds", "passwordHash", "updatedBy", "updatedAt", "lastUsedAt", "kind", "status", "number", "deleted", "rate8", "journalId", "totalCurrencyMinor", "outstandingCurrencyMinor", "netCurrencyMinor", "taxCurrencyMinor", "reversalJournalId", "completionJournalId", "advanceId", "convertedId", "creditWarning", "supplierInvoiceKey"]);
 const FIRST = ["docType", "partyId", "date", "dueDate", "supplyDate", "taxInvoiceNumber", "taxCreditNoteNumber", "externalRef", "orderNumber", "invoiceNumber", "documentNumber", "currencyCode", "warehouseId", "paymentMethod", "cashAccountId", "dispatchStatus", "billingStatus"];
 const MONEY_LAST = ["netMinor", "taxMinor", "totalMinor", "outstandingMinor", "allocatedMinor", "unappliedMinor", "availableMinor"];
 
@@ -112,6 +112,7 @@ export function RecordView({ kind, record: r, data, company, actions, onBack, on
     if (k === "partyId") return party ? `${party.code} — ${party.name}` : v;
     if (/Minor$/.test(k)) return money(v, cur);
     if (typeof v === "boolean") return v ? "Yes" : "No";
+    if (k === "binId" || k === "fromBinId" || k === "toBinId") return name("bins", v);
     if (k === "warehouseId" || k === "outputWarehouseId" || k === "defaultWarehouseId") return name("warehouses", v);
     if (k === "itemId" || k === "fgItemId") return name("items", v);
     const REF: Row = { categoryId: "assetCategories", entryTypeId: "entryTypes", bankAccountId: "bankAccounts", fromBankAccountId: "bankAccounts", toBankAccountId: "bankAccounts", itemClassId: "itemClasses", reasonCodeId: "reasonCodes", deferralCodeId: "deferralCodes", branchId: "branches", costCenterId: "costCenters", preferredSupplierId: "suppliers", splitFromId: "assets", assetId: "assets", classId: kind === "suppliers" ? "vendorClasses" : "customerClasses" };

@@ -8,6 +8,9 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { connect, transaction, Store, Problem, fail, publicRow, inTenant, currentTenant } from "./db.js";
 import * as platform from "./platform.js";
+import * as cheques from "./cheques.js";
+import * as bins from "./bins.js";
+import * as adjustments from "./adjustments.js";
 import { hash, text, positive, num, date, version } from "./values.js";
 import { seedCompany } from "./setup.js";
 import * as domain from "./domain.js";
@@ -212,6 +215,9 @@ async function mutate(req, res, work) {
     current.permissions = await platform.effectivePermissions(s.db, current);
     req.user = current;
     req.disabledModules = await platform.disabledModules(s.db, companyId);
+    // 2.2 bins: which bin to take from / put into, when the screen names one.
+    const bb = req.body || {};
+    s.binPlan = { issue: bb.fromBinId ?? bb.binId ?? null, receive: bb.toBinId ?? bb.binId ?? null };
     const prior = (await s.all("requests", { key }))[0];
     if (prior) {
       if (prior.fingerprint !== fingerprint)
@@ -261,6 +267,7 @@ app.post(
   wrap(async (req, res) =>
     mutate(req, res, async (s) => {
       if (req.user.role !== "ADMIN") fail("Administrator required", 403);
+      await platform.checkLimit(s.db, "companies");
       const counter = await s
         .collection("globalCounters")
         .findOneAndUpdate(
@@ -339,6 +346,7 @@ app.post(
   wrap(async (req, res) =>
     mutate(req, res, async (s) => {
       if (req.user.role !== "ADMIN") fail("Administrator required", 403);
+      await platform.checkLimit(s.db, "users");
       const b = req.body,
         email = text(b.email, "Email").toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("Invalid email");
@@ -382,11 +390,17 @@ const STRUCT_SAVE = {
   roles: (s, b, old) => platform.saveRole(s, b, old),
   approvalMaps: (s, b, old) => platform.saveApprovalMap(s, b, old),
   automationSchedules: (s, b, old) => platform.saveSchedule(s, b, old),
+  chequeLayouts: (s, b, old) => cheques.saveLayout(s, b, old),
+  bins: (s, b, old) => bins.saveBin(s, b, old),
+  stockAdjustments: (s, b, old) => adjustments.save(s, b, old),
+  binStocks: () => fail("Bin stock changes only through stock movements and bin moves", 409),
+  binMoves: () => fail("Use Inventory › Bin move", 409),
   assets: (s, b, old) => structure.saveAsset(s, b, old),
   cashTransactions: (s, b, old) => structure.saveCashTransaction(s, b, old),
   fundTransfers: (s, b, old) => (old ? fail("Fund transfers are posted; reverse with a new transfer", 409) : structure.saveFundTransfer(s, b)),
 };
 const STRUCT_ACTION = {
+  stockAdjustments: (s, id, action, b) => adjustments.act(s, id, action, b),
   assets: (s, id, action, b) =>
     action === "capitalize" ? structure.capitalize(s, id, b)
     : action === "dispose" ? structure.disposeAsset(s, id, b)
@@ -509,7 +523,9 @@ app.post(
         b = req.body;
       // A goods receipt / delivery takes its module from the order it fulfils.
       if (kind === "fulfillments" && b.orderId && !b.kind) b.kind = (await s.get("orders", b.orderId)).kind;
-      permission(req, s.companyId, resourceModule(kind, b), "WRITE");
+      // 2.2: store keepers (Inventory write) may post goods receipts against purchase orders.
+      if (!(kind === "fulfillments" && b.kind === "PURCHASE" && permitted(req.user, s.companyId, "INVENTORY", "WRITE")))
+        permission(req, s.companyId, resourceModule(kind, b), "WRITE");
       if (PROJECT_SAVE[kind]) return PROJECT_SAVE[kind](s, b, null);
       if (STRUCT_SAVE[kind]) return STRUCT_SAVE[kind](s, b, null);
       if (domain.TYPES[kind]?.module === "PROJECTS" && !(await projects.enabled(s))) fail("The Projects module is not active", 403);
@@ -816,6 +832,8 @@ app.post(
       const module = {
         adjustment: "INVENTORY",
         transfer: "INVENTORY",
+        "bin-move": "INVENTORY",
+        "sscl-accrual": "FINANCE",
         journal: "ACCOUNTING",
         bank: "BANKING",
         approval: "CONTROLS",
@@ -869,9 +887,27 @@ app.post(
       if (action === "adjustment") {
         const item = await s.get("items", b.itemId);
         if (item.highValue && !b.opening) permission(req, s.companyId, "INVENTORY", "APPROVE");
+        if (!b.opening && (await adjustments.mapsActive(s))) fail("Stock adjustments need approval in this company: use Inventory › Adjustment requests", 409);
         return domain.inventoryAdjustment(s, b);
       }
       if (action === "transfer") return domain.transferStock(s, b);
+      if (action === "sscl-accrual") {
+        const m = String(b.month || "");
+        if (!/^\d{4}-\d{2}$/.test(m)) fail("Enter the month as YYYY-MM");
+        if ((await s.all("ssclAccruals", { month: m })).some((x) => x.status === "POSTED")) fail(`SSCL for ${m} is already accrued`, 409);
+        const bp = b.rateBasisPoints == null ? 250 : Number(b.rateBasisPoints);
+        if (!Number.isInteger(bp) || bp < 0 || bp > 2000) fail("Enter the SSCL rate in basis points (2.5% = 250)");
+        const end = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
+        const row = ((await analytics.erpDataset(s, "vatSummary", { from: `${m}-01`, to: end, ssclRateBasisPoints: bp })) || []).find((r) => r.month === m);
+        const amount = row?.ssclMinor || 0;
+        if (amount <= 0) fail(`No turnover in ${m}; nothing to accrue`);
+        const exp = (await s.all("accounts", { code: "6720" }))[0], pay = (await s.all("accounts", { code: "2360" }))[0];
+        if (!exp || !pay) fail("Accounts 6720 SSCL levy and 2360 SSCL payable are missing; sign out and in to run the 2.2 upgrade");
+        const j = await domain.journal(s, b.date || end, `SSCL ${m}: ${bp / 100}% of turnover ${(row.turnoverMinor / 100).toFixed(2)}`, [{ accountId: Number(b.expenseAccountId || exp.id), debitMinor: amount }, { accountId: Number(b.payableAccountId || pay.id), creditMinor: amount }], "SSCL_ACCRUAL", null);
+        await s.audit("SSCL_ACCRUED", j.id, { month: m, amount });
+        return s.add("ssclAccruals", { month: m, rateBasisPoints: bp, turnoverMinor: row.turnoverMinor, amountMinor: amount, journalId: j.id, date: b.date || end, status: "POSTED" });
+      }
+      if (action === "bin-move") { permission(req, s.companyId, "INVENTORY", "WRITE"); return bins.binMove(s, b); }
       if (action === "journal") return domain.journalDraft(s, b);
       if (action === "bank") return domain.bankDraft(s, b);
       if (action === "pos") {
@@ -886,13 +922,15 @@ app.post(
           BANK: "expenses",
           RECONCILIATION: "bankReconciliations",
           CASH: "cashTransactions",
+          PAYMENT: "settlements",
+          ADJUSTMENT: "stockAdjustments",
         }[b.entityType];
         if (!table) fail("Invalid approval type");
         const record = await s.get(table, b.entityId);
         permission(req, s.companyId, resourceModule(table, record), "WRITE");
         const viaMap = await platform.requestMapApproval(s, b.entityType, record, table);
         if (viaMap) return viaMap;
-        if (b.entityType === "CASH") fail("No approval map applies to this transaction");
+        if (["CASH", "PAYMENT", "ADJUSTMENT"].includes(b.entityType)) fail("No approval map applies to this transaction");
         return domain.approvalRequest(s, b);
       }
       fail("Unknown workflow", 404);
@@ -983,7 +1021,7 @@ app.post("/api/v1/projects/access/:userId", wrap(async (req, res) => mutate(req,
   await s.audit("ACCESS_TEMPLATE_APPLIED", target.id, { template: req.body.template, mode, modules: incoming.map((p) => p.moduleCode) });
   return { id: target.id, permissions: mine, template: req.body.template };
 })));
-app.post("/api/v1/erp/upgrade", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Administrator required", 403); await platform.seedRoles(s); return erp.upgrade(s); })));
+app.post("/api/v1/erp/upgrade", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Administrator required", 403); await platform.seedRoles(s); await cheques.seedLayout(s); return erp.upgrade(s); })));
 app.post("/api/v1/erp/settings", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "CONTROLS", "WRITE"); return erp.saveSettings(s, req.body); })));
 app.delete("/api/v1/data/:kind/:id", wrap(async (req, res) => mutate(req, res, async (s) => {
   const kind = req.params.kind;
@@ -1059,7 +1097,7 @@ app.post("/api/v1/tenants/:code/status", wrap(async (req, res) => { hostAdmin(re
 app.get("/api/v1/access", wrap(async (req, res) => { const s = await readStore(req); companyAdmin(req, s.companyId); res.json({ users: await platform.accessMatrix(s), roles: await s.all("roles") }); }));
 app.post("/api/v1/access/seed-roles", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return { id: 0, added: (await platform.seedRoles(s)).length }; })));
 app.post("/api/v1/access/users/:userId", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return platform.setAccess(s, req.params.userId, req.body); })));
-app.get("/api/v1/features", wrap(async (req, res) => { const s = await readStore(req); res.json({ features: await platform.features(s), catalog: platform.FEATURES.map(([key, label, description, module]) => ({ key, label, description, module })) }); }));
+app.get("/api/v1/features", wrap(async (req, res) => { const s = await readStore(req); const lic = await platform.licence(); res.json({ features: await platform.features(s), licence: lic, catalog: platform.FEATURES.map(([key, label, description, module]) => ({ key, label, description, module, licensed: !lic.features || lic.features.includes(key) })) }); }));
 app.post("/api/v1/features", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); if (typeof req.body.enableProjects === "boolean" && req.body.enableProjects !== (await projects.enabled(s))) { if (req.user.role !== "ADMIN") fail("Only a system administrator switches Projects on or off", 403); await projects.activate(s, req.body.enableProjects); } return platform.setFeatures(s, req.body); })));
 app.get("/api/v1/approvals/types", wrap(async (req, res) => res.json(Object.entries(platform.APPROVAL_TYPES).map(([key, t]) => ({ key, label: t.label })))));
 app.get("/api/v1/approvals/inbox", wrap(async (req, res) => { const s = await readStore(req); res.json(await platform.inbox(s, req.user.id)); }));
@@ -1075,6 +1113,16 @@ app.get("/api/v1/automation/runs", wrap(async (req, res) => { const s = await re
 app.get("/api/v1/automation/catalog", wrap(async (req, res) => res.json(platform.AUTOMATIONS)));
 app.get("/api/v1/implementation/checklist", wrap(async (req, res) => { const s = await readStore(req); res.json(await platform.checklist(s)); }));
 export const runDueAutomations = () => platform.runDue(automationHelpers);
+app.post("/api/v1/tenants/:code/licence", wrap(async (req, res) => { hostAdmin(req); res.json(await platform.setLicence(String(req.params.code), req.body)); }));
+app.get("/api/v1/licence", wrap(async (req, res) => res.json({ tenant: req.tenant?.code || "main", ...(await platform.licence()) })));
+// Cheques: data to print, record a print (reprint needs a reason and approval rights), test print of a layout.
+app.get("/api/v1/cheques/data", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "BANKING"); res.json(await cheques.chequeData(s, String(req.query.sourceType), Number(req.query.id))); }));
+app.post("/api/v1/cheques/print", wrap(async (req, res) => mutate(req, res, async (s) => {
+  permission(req, s.companyId, "BANKING", "WRITE");
+  return cheques.recordPrint(s, req.body, { canApprove: req.user.role === "ADMIN" || permitted(req.user, s.companyId, "BANKING", "APPROVE"), gate: (st, rec) => (req.body.sourceType === "settlements" && !rec.chequeApproved ? platform.paymentApproved(st, rec) : null) });
+})));
+app.get("/api/v1/bins/stock", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "INVENTORY"); res.json(await bins.binStock(s, req.query)); }));
+app.get("/api/v1/cheques/test/:layoutId", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "BANKING"); const l = await s.get("chequeLayouts", req.params.layoutId); res.json(cheques.testCheque(l, await s.db.collection("companies").findOne({ id: s.companyId }))); }));
 // ---------------------------------------------------------------- 1.9 structure routes
 app.get("/api/v1/fa/depreciation-preview", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "ASSETS"); res.json(await structure.depreciationPreview(s, String(req.query.period || ""), req.query.classId)); }));
 app.post("/api/v1/fa/depreciation-run", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "ASSETS", "WRITE"); return structure.runDepreciation(s, req.body); })));

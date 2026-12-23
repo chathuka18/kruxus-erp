@@ -20,7 +20,36 @@ export async function findTenant(code) {
   const t = await (await systemDb()).collection("tenants").findOne({ code: c }, { projection: { _id: 0 } });
   if (!t) fail("Unknown tenant. Check the tenant code with your administrator.", 401);
   if (t.status !== "ACTIVE") fail("This tenant is suspended. Contact your service provider.", 403);
+  if (t.validUntil && t.validUntil < todayIso()) fail(`The licence for this tenant ended on ${t.validUntil}. Contact your service provider.`, 403);
   return t;
+}
+// ---- licence: what the provider allows a tenant (main tenant: everything)
+export async function licence() {
+  const t = await findTenant(currentTenant());
+  return { plan: t.plan || "UNLIMITED", features: Array.isArray(t.licensedFeatures) ? t.licensedFeatures : null, maxCompanies: Number(t.maxCompanies || 0), maxUsers: Number(t.maxUsers || 0), validUntil: t.validUntil || null };
+}
+const licensed = (lic, key) => !lic.features || lic.features.includes(key);
+export async function setLicence(code, b) {
+  if (code === "main") fail("The main tenant has no licence limits");
+  const keys = FEATURES.map(([k]) => k);
+  const patch = {};
+  if (b.licensedFeatures !== undefined) {
+    if (b.licensedFeatures !== null && (!Array.isArray(b.licensedFeatures) || b.licensedFeatures.some((k) => !keys.includes(k)))) fail("Unknown feature in the licence");
+    patch.licensedFeatures = b.licensedFeatures;
+  }
+  for (const k of ["maxCompanies", "maxUsers"]) if (b[k] !== undefined) { const n = Number(b[k]); if (!Number.isInteger(n) || n < 0) fail(`${k} must be 0 (unlimited) or more`); patch[k] = n; }
+  if (b.validUntil !== undefined) patch.validUntil = b.validUntil ? date(String(b.validUntil).slice(0, 10)) : null;
+  if (b.plan !== undefined) patch.plan = String(b.plan).slice(0, 40);
+  const r = await (await systemDb()).collection("tenants").findOneAndUpdate({ code }, { $set: { ...patch, updatedAt: new Date().toISOString() } }, { returnDocument: "after", projection: { _id: 0 } });
+  if (!r) fail("Tenant not found", 404);
+  return r;
+}
+export async function checkLimit(db, what) {
+  const lic = await licence();
+  const max = what === "companies" ? lic.maxCompanies : lic.maxUsers;
+  if (!max) return;
+  const n = what === "companies" ? await db.collection("companies").countDocuments({}) : (await db.collection("users").find({}).toArray()).filter((u) => u.isActive !== false).length;
+  if (n >= max) fail(`Your licence allows ${max} ${what}. Contact your service provider to extend it.`, 403);
 }
 export async function allTenants() {
   const rows = await (await systemDb()).collection("tenants").find({}, { projection: { _id: 0 } }).sort({ code: 1 }).toArray();
@@ -50,7 +79,9 @@ export async function createTenant(b, actor) {
   if (!/^[A-Z]{3}$/.test(currency)) fail("Currency must be a 3-letter code");
   const sys = await systemDb();
   if (await sys.collection("tenants").findOne({ code })) fail("That tenant code is already used", 409);
-  const tenant = { code, name, dbName: `${systemDbName()}_${code}`.slice(0, 60), status: "ACTIVE", contactEmail: email, plan: String(b.plan || "STANDARD"), createdAt: new Date().toISOString(), createdBy: actor?.email || "system" };
+  const keys = FEATURES.map(([k]) => k);
+  const licensedFeatures = Array.isArray(b.licensedFeatures) ? b.licensedFeatures.filter((k) => keys.includes(k)) : null;
+  const tenant = { code, name, dbName: `${systemDbName()}_${code}`.slice(0, 60), status: "ACTIVE", contactEmail: email, plan: String(b.plan || "STANDARD"), licensedFeatures, maxCompanies: Number(b.maxCompanies || 0), maxUsers: Number(b.maxUsers || 0), validUntil: b.validUntil ? String(b.validUntil).slice(0, 10) : null, createdAt: new Date().toISOString(), createdBy: actor?.email || "system" };
   await sys.collection("tenants").insertOne({ ...tenant });
   try {
     await inTenant(tenant, () => initialiseDatabase({ email, password, fullName: String(b.adminName || "Tenant administrator"), companyName, currency }));
@@ -237,18 +268,24 @@ export const FEATURES = [
 const DEFAULT_OFF = new Set(["enableManufacturing", "enableProjects", "enableMultiCurrency"]);
 export async function features(s) {
   const c = (await s.all("controlSettings"))[0] || {};
-  return Object.fromEntries(FEATURES.map(([k]) => [k, c[k] ?? !DEFAULT_OFF.has(k)]));
+  const lic = await licence();
+  return Object.fromEntries(FEATURES.map(([k]) => [k, licensed(lic, k) && (c[k] ?? !DEFAULT_OFF.has(k))]));
 }
 export async function disabledModules(db, companyId) {
   const c = (await db.collection("controlSettings").find({ companyId }).toArray())[0] || {};
+  const lic = await licence();
   const off = new Set();
-  for (const [k, , , mod] of FEATURES) if (mod && (c[k] ?? !DEFAULT_OFF.has(k)) === false) off.add(mod);
+  for (const [k, , , mod] of FEATURES) if (mod && (!licensed(lic, k) || (c[k] ?? !DEFAULT_OFF.has(k)) === false)) off.add(mod);
   return off;
 }
 export async function setFeatures(s, b) {
   const current = (await s.all("controlSettings"))[0];
+  const lic = await licence();
   const patch = {};
-  for (const [k] of FEATURES) if (typeof b[k] === "boolean") patch[k] = b[k];
+  for (const [k, label] of FEATURES) if (typeof b[k] === "boolean") {
+    if (b[k] && !licensed(lic, k)) fail(`${label} is not in your licence. Contact your service provider.`, 403);
+    patch[k] = b[k];
+  }
   if (!Object.keys(patch).length) fail("Nothing to change");
   const saved = current ? await s.set("controlSettings", current.id, patch) : await s.add("controlSettings", patch);
   await s.audit("FEATURES_CHANGED", saved.id, patch);
@@ -268,6 +305,8 @@ export const APPROVAL_TYPES = {
   JOURNAL: { label: "Manual journals", table: "expenses", legacy: "JOURNAL", is: (r) => r.kind !== "BANK", amount: (r) => (r.lines || []).reduce((n, l) => n + (l.debitMinor || 0), 0) },
   BANK_TRANSACTION: { label: "Bank deposits & withdrawals", table: "expenses", legacy: "BANK", is: () => true, amount: (r) => r.amountMinor || (r.lines || []).reduce((n, l) => n + (l.debitMinor || 0), 0) },
   CASH_TRANSACTION: { label: "Cash transactions", table: "cashTransactions", legacy: "CASH", is: () => true, amount: (r) => r.amountMinor || 0 },
+  AP_PAYMENT: { label: "Supplier payments (before the cheque is printed)", table: "settlements", legacy: "PAYMENT", is: (r) => r.kind === "AP_PAYMENT", amount: (r) => r.cashMinor ?? (r.totalMinor || 0) - (r.withholdingMinor || 0) },
+  STOCK_ADJUSTMENT: { label: "Stock adjustments (write-offs and corrections)", table: "stockAdjustments", legacy: "ADJUSTMENT", is: () => true, amount: (r) => Math.abs(r.estimatedValueMinor || 0) },
   RECONCILIATION: { label: "Bank reconciliation statements", table: "bankReconciliations", legacy: "RECONCILIATION", is: () => true, amount: () => 0 },
 };
 export function typeOf(legacy, record) {
@@ -656,4 +695,14 @@ export async function checklist(s) {
     ["Go-live", "Test month-end close", (await count("monthEnds").catch(() => 0)) > 0 || periods.some((p) => p.status === "CLOSED"), "#month-end", "Run a full month-end on test data before go-live."],
   ].map(([phase, title, done, link, hint]) => ({ phase, title, done: !!done, link, hint }));
   return { steps, done: steps.filter((x) => x.done).length, total: steps.length };
+}
+
+// Cheque release: an approved (not consumed) approval for the current version.
+export async function paymentApproved(s, record) {
+  const f = await features(s);
+  if (!f.enableApprovalMaps) return;
+  const { chains } = await routes(s, "AP_PAYMENT", record);
+  if (!chains.length) return;
+  const ok = (await s.all("approvals", { entityType: "PAYMENT", entityId: record.id })).some((a) => a.mode === "MAP" && ["APPROVED", "CONSUMED"].includes(a.status) && a.entityVersion === record.version);
+  if (!ok) fail(`This payment needs approval before its cheque is printed (${chains.map((c) => c.mapName).join(", ")}). Use Request approval on the payment.`, 409);
 }

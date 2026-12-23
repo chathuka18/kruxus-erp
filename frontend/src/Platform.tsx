@@ -22,27 +22,50 @@ export function TenantConsole() {
   const [f, setF] = useState<Row>({ baseCurrency: "LKR" }), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), [e2, setE2] = useState("");
   async function create(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setE2(""); setMsg("");
-    try { const t = await api("/tenants", f); setMsg(`Tenant ${t.code} created with its own database. Its administrator signs in with tenant code "${t.code}".`); setF({ baseCurrency: "LKR" }); reload(); } catch (x: any) { setE2(x.message); } finally { setBusy(false); }
+    try { const t = await api("/tenants", { maxCompanies: 1, maxUsers: 10, ...f }); setMsg(`Tenant ${t.code} created with its own database. Its administrator signs in with tenant code "${t.code}".`); setF({ baseCurrency: "LKR" }); reload(); } catch (x: any) { setE2(x.message); } finally { setBusy(false); }
   }
   const status = async (code: string, s: string) => { try { await api(`/tenants/${code}/status`, { status: s }); reload(); } catch (x: any) { setE2(x.message); } };
+  const [lic, setLic] = useState<Row | null>(null);
+  const FEATURE_KEYS: [string, string][] = [["enableInventory", "Inventory"], ["enableManufacturing", "Manufacturing"], ["enableDispatch", "Dispatch (GIN)"], ["enableBatches", "Lot / serial"], ["enableFixedAssets", "Fixed assets"], ["enableProjects", "Projects"], ["enablePos", "Point of sale"], ["enableService", "Service & repairs"], ["enableMultiCurrency", "Multi-currency"], ["enableBidding", "Bidding"], ["enableDeferrals", "Deferrals"], ["enableApprovalMaps", "Approval maps"], ["enableAutomation", "Automation"]];
+  const saveLic = async () => { setE2(""); try { await api(`/tenants/${lic!.code}/licence`, { licensedFeatures: lic!.all ? null : lic!.features, maxCompanies: Number(lic!.maxCompanies || 0), maxUsers: Number(lic!.maxUsers || 0), validUntil: lic!.validUntil || null, plan: lic!.plan }); setLic(null); reload(); } catch (x: any) { setE2(x.message); } };
   return (
     <div>
       <p className="lead">Each tenant is a client organisation with its <strong>own database</strong>: its own users, companies, roles and data. Nothing is shared between tenants. Users sign in with the tenant code.</p>
       {err && <p className="error">{err}</p>}
       <div className="card"><table className="data-table record-lines"><thead><tr><th>Tenant code</th><th>Name</th><th>Database</th><th className="num">Companies</th><th className="num">Users</th><th>Status</th><th></th></tr></thead>
         <tbody>{(rows || []).map((t) => <tr key={t.code}><td><strong>{t.code}</strong></td><td>{t.name}</td><td><code>{t.dbName}</code></td><td className="num">{t.companies}</td><td className="num">{t.users}</td><td><span className={"status-pill " + (t.status === "ACTIVE" ? "ok" : "warn")}>{t.status}</span></td>
-          <td>{!t.isMain && (t.status === "ACTIVE" ? <button className="btn secondary" onClick={() => status(t.code, "SUSPENDED")}>Suspend</button> : <button className="btn secondary" onClick={() => status(t.code, "ACTIVE")}>Activate</button>)}</td></tr>)}</tbody></table></div>
+          <td>{!t.isMain && <>{t.status === "ACTIVE" ? <button className="btn secondary" onClick={() => status(t.code, "SUSPENDED")}>Suspend</button> : <button className="btn secondary" onClick={() => status(t.code, "ACTIVE")}>Activate</button>} <button className="btn secondary" onClick={() => setLic({ code: t.code, name: t.name, plan: t.plan || "STANDARD", all: !Array.isArray(t.licensedFeatures), features: t.licensedFeatures || FEATURE_KEYS.map(([k]) => k), maxCompanies: t.maxCompanies || 0, maxUsers: t.maxUsers || 0, validUntil: t.validUntil || "" })}>Licence</button></>}
+            {!t.isMain && <small className="muted" style={{ display: "block" }}>{t.plan || "STANDARD"} · {Array.isArray(t.licensedFeatures) ? `${t.licensedFeatures.length} features` : "all features"} · {t.maxCompanies ? `${t.maxCompanies} co.` : "∞ co."} · {t.maxUsers ? `${t.maxUsers} users` : "∞ users"}{t.validUntil ? ` · until ${t.validUntil}` : ""}</small>}</td></tr>)}</tbody></table></div>
+      {lic && (
+        <div className="card editor"><h3>Licence for {lic.name} ({lic.code})</h3>
+          <p>What this client may use. Their administrators can switch features on and off only inside this licence.</p>
+          <div className="editor-grid">
+            <label>Plan<input value={lic.plan} onChange={(e) => setLic({ ...lic, plan: e.target.value })} /></label>
+            <label>Max companies (0 = unlimited)<input type="number" min={0} value={lic.maxCompanies} onChange={(e) => setLic({ ...lic, maxCompanies: e.target.value })} /></label>
+            <label>Max active users (0 = unlimited)<input type="number" min={0} value={lic.maxUsers} onChange={(e) => setLic({ ...lic, maxUsers: e.target.value })} /></label>
+            <label>Valid until (blank = no end)<input type="date" value={lic.validUntil} onChange={(e) => setLic({ ...lic, validUntil: e.target.value })} /></label>
+            <label className="check"><input type="checkbox" checked={lic.all} onChange={(e) => setLic({ ...lic, all: e.target.checked })} /><span>All features</span></label>
+          </div>
+          {!lic.all && <div className="role-picker">{FEATURE_KEYS.map(([k, l]) => <label key={k} className="check"><input type="checkbox" checked={lic.features.includes(k)} onChange={(e) => setLic({ ...lic, features: e.target.checked ? [...lic.features, k] : lic.features.filter((x: string) => x !== k) })} /><span>{l}</span></label>)}</div>}
+          <button className="btn" onClick={saveLic}>Save licence</button> <button className="btn secondary" onClick={() => setLic(null)}>Cancel</button>
+        </div>
+      )}
       <form className="card editor" onSubmit={create}>
         <h3>New tenant</h3>
         <div className="editor-grid">
-          <label>Tenant code<input required pattern="[a-z][a-z0-9]{1,19}" value={f.code || ""} onChange={(e) => setF({ ...f, code: e.target.value.toLowerCase() })} placeholder="e.g. cws" /></label>
-          <label>Client name<input required value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Ceyline Warehousing Solutions" /></label>
+          <label>Tenant code<input required pattern="[a-z][a-z0-9]{1,19}" value={f.code || ""} onChange={(e) => setF({ ...f, code: e.target.value.toLowerCase() })} placeholder="e.g. lakrasa" /></label>
+          <label>Client name<input required value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Lakrasa Foods" /></label>
           <label>First company<input value={f.companyName || ""} onChange={(e) => setF({ ...f, companyName: e.target.value })} placeholder="Same as client name" /></label>
           <label>Base currency<input maxLength={3} value={f.baseCurrency || ""} onChange={(e) => setF({ ...f, baseCurrency: e.target.value.toUpperCase() })} /></label>
           <label>Administrator name<input value={f.adminName || ""} onChange={(e) => setF({ ...f, adminName: e.target.value })} /></label>
           <label>Administrator email<input required type="email" value={f.adminEmail || ""} onChange={(e) => setF({ ...f, adminEmail: e.target.value })} /></label>
           <label>Initial password (12+ characters)<input required type="password" minLength={12} value={f.adminPassword || ""} onChange={(e) => setF({ ...f, adminPassword: e.target.value })} autoComplete="new-password" /></label>
+          <label>Plan<input value={f.plan || ""} onChange={(e) => setF({ ...f, plan: e.target.value })} placeholder="STANDARD" /></label>
+          <label>Max companies (0 = unlimited)<input type="number" min={0} value={f.maxCompanies ?? 1} onChange={(e) => setF({ ...f, maxCompanies: Number(e.target.value) })} /></label>
+          <label>Max users (0 = unlimited)<input type="number" min={0} value={f.maxUsers ?? 10} onChange={(e) => setF({ ...f, maxUsers: Number(e.target.value) })} /></label>
+          <label>Licence valid until<input type="date" value={f.validUntil || ""} onChange={(e) => setF({ ...f, validUntil: e.target.value })} /></label>
         </div>
+        <p className="muted">All features are licensed at first. Use Licence on the tenant's row to restrict them.</p>
         {e2 && <p className="error" role="alert">{e2}</p>}{msg && <p className="notice" role="status">{msg}</p>}
         <button className="btn" disabled={busy}>{busy ? "Creating…" : "Create tenant"}</button>
       </form>
@@ -120,11 +143,12 @@ export function Features({ company, perform, isAdmin }: { company: Row; perform:
       <p className="lead">Switch on only what {company.name} uses. Switched-off areas disappear from the menus for everyone and their screens are refused by the server.</p>
       {(err || e2) && <p className="error" role="alert">{err || e2}</p>}
       <div className="feature-grid">{(res?.catalog || []).map((f: Row) => (
-        <label key={f.key} className={"card feature " + (res!.features[f.key] ? "on" : "")}>
-          <input type="checkbox" disabled={!isAdmin} checked={!!res!.features[f.key]} onChange={(e) => toggle(f.key, e.target.checked)} />
-          <span><strong>{f.label}</strong><small>{f.description}</small></span>
+        <label key={f.key} className={"card feature " + (res!.features[f.key] ? "on" : "") + (f.licensed ? "" : " unlicensed")}>
+          <input type="checkbox" disabled={!isAdmin || !f.licensed} checked={!!res!.features[f.key]} onChange={(e) => toggle(f.key, e.target.checked)} />
+          <span><strong>{f.label}</strong><small>{f.description}</small>{!f.licensed && <small className="error">Not in your licence: contact your service provider.</small>}</span>
         </label>
       ))}</div>
+      {res?.licence && (res.licence.maxUsers || res.licence.maxCompanies || res.licence.validUntil) ? <p className="muted">Licence: {res.licence.plan}{res.licence.maxCompanies ? ` · up to ${res.licence.maxCompanies} companies` : ""}{res.licence.maxUsers ? ` · up to ${res.licence.maxUsers} users` : ""}{res.licence.validUntil ? ` · valid until ${res.licence.validUntil}` : ""}</p> : null}
       {!isAdmin && <p className="muted">Only a company administrator can change features.</p>}
     </div>
   );
@@ -217,8 +241,8 @@ export function MyApprovals({ company, data, perform, user, onOpen }: { company:
   );
 }
 // Approval status and actions inside a document.
-const LEGACY: Record<string, (r: Row) => string> = { documents: () => "DOCUMENT", orders: () => "ORDER", expenses: (r) => (r.kind === "BANK" ? "BANK" : "JOURNAL"), cashTransactions: () => "CASH", bankReconciliations: () => "RECONCILIATION" };
-export const approvalEntity = (kind: string, r: Row) => (LEGACY[kind] ? LEGACY[kind](r) : null);
+const LEGACY: Record<string, (r: Row) => string> = { stockAdjustments: () => "ADJUSTMENT", settlements: (r) => (r.kind === "AP_PAYMENT" ? "PAYMENT" : ""), documents: () => "DOCUMENT", orders: () => "ORDER", expenses: (r) => (r.kind === "BANK" ? "BANK" : "JOURNAL"), cashTransactions: () => "CASH", bankReconciliations: () => "RECONCILIATION" };
+export const approvalEntity = (kind: string, r: Row) => (LEGACY[kind] ? LEGACY[kind](r) || null : null);
 export function ApprovalPanel({ kind, record, company, data, perform, user }: { kind: string; record: Row; company: Row; data: Row; perform: Perform; user: Row }) {
   const entity = approvalEntity(kind, record)!;
   const [rows, reload] = useLoad<Row[]>(`/approvals/for?${qs(company, `&entityType=${entity}&entityId=${record.id}`)}`, [record.version, data.approvals?.length]);
@@ -226,7 +250,7 @@ export function ApprovalPanel({ kind, record, company, data, perform, user }: { 
   const current = (rows || []).filter((a) => a.mode === "MAP").sort((a, b) => b.id - a.id)[0];
   const request = async () => { setErr(""); try { await perform("/workflows/approval", { entityType: entity, entityId: record.id }); reload(); } catch (x: any) { setErr(x.message); } };
   const decide = async (decision: string) => { setErr(""); try { await perform(`/actions/approvals/${current.id}/decide`, { decision, reason }); setReason(""); reload(); } catch (x: any) { setErr(x.message); } };
-  const draft = ["DRAFT", "SUBMITTED"].includes(record.status) || kind === "orders" && record.status === "DRAFT";
+  const draft = ["DRAFT", "SUBMITTED"].includes(record.status) || (entity === "PAYMENT" && record.status === "POSTED" && !record.chequeApproved);
   return (
     <div className="approval-panel">
       {err && <p className="error" role="alert">{err}</p>}

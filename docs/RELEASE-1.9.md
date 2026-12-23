@@ -1,6 +1,6 @@
 # KRUXUS 1.9.0 — standard ERP structure
 
-1.9 reorganises KRUXUS the way a standard ERP (Acumatica-style) is laid out and fills the gaps found against the CWS blueprints (GL, AP, AR, Cash & Banking, Fixed Assets, Inventory, Purchasing).
+1.9 reorganises KRUXUS the way a standard ERP (Acumatica-style) is laid out and fills the gaps found against standard ERP blueprints (GL, AP, AR, Cash & Banking, Fixed Assets, Inventory, Purchasing).
 
 ## Upgrade
 

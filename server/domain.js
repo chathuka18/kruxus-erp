@@ -2,6 +2,7 @@ import * as bankReference from './bank-reference.js';
 import { fail } from "./db.js";
 import { rate, convert } from "./currency.js";
 import { track } from "./tracking.js";
+import * as bins from "./bins.js";
 import { nextNumber, SERIES } from "./numbering.js";
 import * as projects from "./projects.js";
 import {
@@ -75,6 +76,7 @@ export const TYPES = {
       "currencyCode",
       "contactPerson",
       "classId",
+      "chequePayeeName",
     ],
   },
   items: {
@@ -136,7 +138,7 @@ export const TYPES = {
   },
   bankAccounts: {
     module: "BANKING",
-    fields: ["code", "name", "accountNumber", "glAccountId", "isActive", "nextChequeNumber", "lastChequeNumber", "currencyCode", "bankName", "branch", "chargesAccountId", "interestAccountId", "suspenseAccountId", "fxAccountId", "clearingAccountId", "openingReconciledDate", "openingReconciledBalanceMinor", "amountToleranceMinor", "dateWindowDays", "chequeWindowDays", "autoConfirmScore", "suggestScore", "maxGroupItems", "columnMapping", "referencePatterns"],
+    fields: ["code", "name", "accountNumber", "glAccountId", "isActive", "nextChequeNumber", "lastChequeNumber", "chequeLayoutId", "currencyCode", "bankName", "branch", "chargesAccountId", "interestAccountId", "suspenseAccountId", "fxAccountId", "clearingAccountId", "openingReconciledDate", "openingReconciledBalanceMinor", "amountToleranceMinor", "dateWindowDays", "chequeWindowDays", "autoConfirmScore", "suggestScore", "maxGroupItems", "columnMapping", "referencePatterns"],
   },
   documents: { module: "TRADE" },
   settlements: { module: "TRADE" },
@@ -192,6 +194,13 @@ export const TYPES = {
   approvalDelegations: { module: "CONTROLS" },
   automationSchedules: { module: "CONTROLS" },
   automationRuns: { module: "CONTROLS" },
+  chequeLayouts: { module: "BANKING" },
+  bins: { module: "INVENTORY" },
+  binStocks: { module: "INVENTORY" },
+  binMoves: { module: "INVENTORY" },
+  stockAdjustments: { module: "INVENTORY" },
+  ssclAccruals: { module: "FINANCE" },
+  chequePrints: { module: "BANKING" },
   recurring: { module: "FINANCE" },
   deferrals: { module: "FINANCE" },
   repairs: { module: "REPAIRS" },
@@ -344,6 +353,7 @@ export async function moveStock(
       409,
     );
   await track(s, item, warehouseId, quantity4, when, issue, tags, allowExpired);
+  await bins.apply(s, item, warehouseId, quantity4, issue, tags, when, reference);
   const balance = await stock(s, itemId, warehouseId);
   let cost = num(valueMinor || 0);
   let layers = structuredClone(balance.layers);
@@ -846,6 +856,7 @@ export async function document(s, b, old) {
     date: b.date,
     dueDate: b.dueDate,
     warehouseId: Number(b.warehouseId),
+    binId: b.binId ? Number(b.binId) : null,
     externalRef: String(b.externalRef || "").trim(),
     lines,
     netMinor: lines.reduce((a, l) => a + l.netMinor, 0),
@@ -916,6 +927,7 @@ export async function postDocument(s, id) {
   if (d.status === "POSTED") return d;
   if (d.status !== "DRAFT") fail("Document is not a draft", 409);
   await approved(s, "DOCUMENT", d);
+  if (d.binId && !s.binPlan?.issue && !s.binPlan?.receive) s.binPlan = { issue: d.binId, receive: d.binId };
   await openPeriod(s, d.date);
   const ar = d.kind === "AR_INVOICE",
     party = await active(s, ar ? "customers" : "suppliers", d.partyId);

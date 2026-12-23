@@ -919,6 +919,7 @@ const docFields = (ar: boolean) => [
   f("dueDate", "date", { required: true }),
   currency(),
   f("warehouseId", "select", { lookup: "warehouses", required: true, title: "Store" }),
+  f("binId", "select", { lookup: "bins", title: ar ? "Issue from bin (optional)" : "Bin (optional)", hint: "Warehouses with bins: blank = serials from their own bin, other items by pick order" }),
   f("externalRef", "text", { title: ar ? "Customer PO / reference" : "Supplier invoice number" }),
   ...(ar ? [f("supplyDate", "date", { title: "Date of supply" }), f("paymentMode", "select", { title: "Mode of payment", options: ["", "CASH", "CREDIT", "CHEQUE", "BANK_TRANSFER", "CARD"] }), f("placeOfSupply", "text", { title: "Place of supply" })] : []),
   f("originalDocumentId", "select", { lookup: "documents", title: ar ? "Related invoice (memos)" : "Related bill (adjustments)" }),
@@ -1236,3 +1237,76 @@ for (const g of modules) for (const it of g.items) {
   if (it[0] === "approvalPolicies") it[1] = "Approval policies (legacy)";
   if (it[0] === "users") it[1] = "User accounts";
 }
+
+// ---------------- Cheque printing and payment methods (2.1) ----------------
+const mm = (key: string, title: string) => f(key, "number", { title: `${title} (mm)` });
+schemas.chequeLayouts = [
+  ...codeName,
+  mm("widthMm", "Leaf width"), mm("heightMm", "Leaf height"),
+  mm("offsetXmm", "Printer calibration: move right"), mm("offsetYmm", "Printer calibration: move down"),
+  f("fontSizePt", "number", { title: "Font size (pt)" }), f("dateFontSizePt", "number", { title: "Date font size (pt)" }),
+  f("dateFormat", "select", { options: ["DDMMYY", "DDMMYYYY"], title: "Date boxes" }),
+  mm("dateXmm", "Date: first day box from left"), mm("dateYmm", "Date: from top"), mm("datePitchMm", "Date: box spacing"), mm("yearXmm", "Date: first year box from left"),
+  f("printCrossing", "checkbox", { title: "Print A/C PAYEE crossing" }), f("crossingText", "text", { title: "Crossing text" }), mm("crossingXmm", "Crossing from left"), mm("crossingYmm", "Crossing from top"), mm("crossingWidthMm", "Crossing width"),
+  mm("payeeXmm", "Payee from left"), mm("payeeYmm", "Payee from top"), mm("payeeWidthMm", "Payee width"),
+  mm("wordsXmm", "Amount in words: from left"), mm("wordsYmm", "Amount in words: from top"), mm("wordsWidthMm", "Amount in words: first line width"), mm("words2Xmm", "Amount in words: second line from left"), mm("words2Ymm", "Amount in words: second line from top"),
+  mm("figuresXmm", "Amount in figures: right edge from left"), mm("figuresYmm", "Amount in figures: from top"),
+  f("printDrawer", "checkbox", { title: "Print company name under the amount" }), mm("drawerXmm", "Company name: centre from left"), mm("drawerYmm", "Company name: from top"),
+  f("printVoucher", "checkbox", { title: "Print payment voucher number" }), mm("voucherYmm", "Voucher number: from top"),
+  f("printSignature", "checkbox", { title: "Print signature line" }), f("signatureLabel", "text", { title: "Signature label" }), mm("signatureXmm", "Signature: centre from left"), mm("signatureYmm", "Signature: from top"), mm("signatureWidthMm", "Signature line width"), mm("signatureLabelXmm", "Signature label: centre from left"),
+  f("isActive", "checkbox"),
+];
+schemas.bankAccounts.push(f("chequeLayoutId", "select", { lookup: "chequeLayouts", title: "Cheque layout", hint: "How cheques from this account print. Cheque book numbers are set in Bank reconciliation › Settings." }));
+schemas.suppliers.push(f("chequePayeeName", "text", { title: "Name to print on cheques", hint: "Blank: the supplier name." }));
+// Payment methods come from Cash management › Payment methods (each has a means: cash, cheque, transfer…).
+const pmSelect = () => f("paymentMethod", "select", { lookup: "paymentMethods", valueKey: "code", title: "Payment method", hint: "CHEQUE takes the next number from the bank's cheque book and can be printed after posting." });
+for (const k of ["settlements", "foreign-settlement", "advances", "cashTransactions", "paymentPlans"]) if (schemas[k]) schemas[k] = schemas[k].map((x) => (x.key === "paymentMethod" ? pmSelect() : x));
+for (const k of Object.keys(actionSchemas)) actionSchemas[k] = actionSchemas[k].map((x) => (x.key === "paymentMethod" ? pmSelect() : x));
+for (const [key, fields] of Object.entries(actionSchemas)) schemas["action:" + key] = fields;
+modules.push({ group: "Cheques", items: [["chequeLayouts", "Cheque layouts"], ["cheques", "Cheque register"], ["chequePrints", "Cheque print log"]] });
+
+// ---------------- 2.2: bins inside warehouses, adjustment requests, SSCL ----------------
+schemas.bins = [
+  f("warehouseId", "select", { lookup: "warehouses", required: true, title: "Warehouse" }),
+  f("code", "text", { required: true, hint: "Short label printed on the shelf, e.g. SR-DISPLAY, ST-A1, QC" }),
+  f("name", "text", { required: true, hint: "Include the warehouse so pick-lists read clearly, e.g. CMB showroom display" }),
+  f("binType", "select", { options: ["RECEIVING", "STORAGE", "DISPLAY", "QC", "DAMAGED", "DISPATCH"], required: true, title: "Bin type", hint: "Receipts land in RECEIVING; QC and DAMAGED are never picked for sales automatically" }),
+  f("pickOrder", "number", { title: "Pick order", hint: "Lower is picked first for items without serials" }),
+  f("notes", "textarea"),
+  f("isActive", "checkbox"),
+];
+schemas["bin-move"] = [
+  f("warehouseId", "select", { lookup: "warehouses", required: true }),
+  f("itemId", "select", { lookup: "items", required: true }),
+  f("fromBinId", "select", { lookup: "bins", required: true, title: "From bin" }),
+  f("toBinId", "select", { lookup: "bins", required: true, title: "To bin" }),
+  f("quantity", "number", { required: true }),
+  f("date", "date", { required: true }),
+  f("reason", "text", { hint: "e.g. Put-away, refill display, send to inspection" }),
+  f("tags", "textarea", { hint: "Serial or lot numbers being moved: one per line as serial,1" }),
+];
+schemas.adjustment.push(f("binId", "select", { lookup: "bins", title: "Bin (optional)", hint: "Only for warehouses with bins; blank = receiving bin / pick order" }));
+schemas.transfer.push(f("fromBinId", "select", { lookup: "bins", title: "From bin (optional)" }), f("toBinId", "select", { lookup: "bins", title: "To bin (optional)", hint: "Blank = the receiving bin of the destination" }));
+schemas.stockAdjustments = [
+  f("itemId", "select", { lookup: "items", required: true }),
+  f("warehouseId", "select", { lookup: "warehouses", required: true }),
+  f("binId", "select", { lookup: "bins", title: "Bin (optional)" }),
+  f("date", "date", { required: true }),
+  f("quantity", "number", { required: true, hint: "Negative = write-off / shortage; positive = found stock" }),
+  f("valueMinor", "money", { title: "Value (only for positive quantities)" }),
+  acct("offsetAccountId"),
+  f("reason", "textarea", { required: true }),
+  f("tags", "textarea", { hint: "Serial or lot numbers: one per line as serial,1" }),
+];
+schemas["sscl-accrual"] = [
+  f("month", "text", { required: true, hint: "YYYY-MM, e.g. 2026-12" }),
+  f("date", "date", { required: true, hint: "Journal date, normally the month end" }),
+  f("rateBasisPoints", "number", { title: "Rate in basis points", hint: "2.5% = 250. Confirm the current rate with your tax adviser." }),
+];
+schemas.binMoves = [f("date", "date"), f("itemId", "select", { lookup: "items" }), f("binId", "select", { lookup: "bins" }), f("tag", "text"), f("quantity4", "number"), f("reference", "text")];
+schemas.ssclAccruals = [f("month", "text"), f("rateBasisPoints", "number"), f("turnoverMinor", "money"), f("amountMinor", "money"), f("date", "date"), f("status", "text")];
+modules.push({ group: "Bins & locations", items: [["bins", "Bins"], ["bin-stock", "Where is it? (bin & serial)"], ["bin-move", "Bin move / put-away"], ["binMoves", "Bin movement log"], ["stockAdjustments", "Adjustment requests"], ["sscl-accrual", "SSCL accrual"], ["ssclAccruals", "SSCL accruals"]] });
+actionSchemas["stockAdjustments/cancel"] = [f("reason", "textarea", { required: true })];
+schemas["action:stockAdjustments/cancel"] = actionSchemas["stockAdjustments/cancel"];
+schemas.grn.push(f("binId", "select", { lookup: "bins", title: "Put into bin (optional)", hint: "Blank = the warehouse's RECEIVING bin" }));
+schemas.fulfillments.push(f("binId", "select", { lookup: "bins", title: "Bin (optional)" }));

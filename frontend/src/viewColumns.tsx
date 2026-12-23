@@ -11,6 +11,10 @@ export function enrich(resource: string, rows: Row[], data: Row): Row[] {
     const jobs = new Map((data.jobs || []).map((j: Row) => [j.id, j]));
     return rows.map((r) => ({ ...r, customerName: r.customerId ? cust.get(r.customerId) : resource === "jobs" ? "Internal" : "", managerName: users.get(r.managerUserId) || "", parentNumber: (jobs.get(r.parentId) as any)?.number || "", jobName: r.jobId ? `${(jobs.get(r.jobId) as any)?.number || r.jobNumber || ""} ${(jobs.get(r.jobId) as any)?.name || ""}`.trim() : "", lineCount: (r.lines || []).length }));
   }
+  if (["stockAdjustments", "bins", "binMoves"].includes(resource)) {
+    const it = new Map((data.items || []).map((c: Row) => [c.id, c])), wh = new Map((data.warehouses || []).map((c: Row) => [c.id, c])), bn = new Map((data.bins || []).map((c: Row) => [c.id, c]));
+    return rows.map((r) => ({ ...r, itemCode: (it.get(r.itemId) as any)?.code || "", itemName: (it.get(r.itemId) as any)?.name || "", warehouseCode: (wh.get(r.warehouseId) as any)?.code || "", binCode: (bn.get(r.binId) as any)?.code || "", serials: (r.tags || []).map((t: Row) => t.tag).join(", ") || r.tag || "", qty: r.quantity4 != null ? r.quantity4 / 10000 : r.quantity }));
+  }
   if (!partyKinds.has(resource) && !["productionBatches", "priceLists", "stocks", "accounts", "items", "customers"].includes(resource)) return rows;
   const customers = new Map((data.customers || []).map((c: Row) => [c.id, c]));
   const suppliers = new Map((data.suppliers || []).map((c: Row) => [c.id, c]));
@@ -52,6 +56,12 @@ export function columnsFor(view: string, resource: string, company: Row): Column
     ...(ar ? [c("dispatch", "Dispatch", "text", { options: ["—", "PENDING", "PARTIAL", "DISPATCHED"] })] : []), c("id", "ID", "number"),
   ];
   switch (view) {
+    case "stockAdjustments":
+      return [c("number", "Number"), c("date", "Date", "date"), c("itemCode", "Item"), c("itemName", "Name"), c("warehouseCode", "Warehouse"), c("binCode", "Bin"), c("serials", "Serials / lots"), c("qty", "Quantity", "number"), c("estimatedValueMinor", "Value (est.)", "money"), c("reason", "Reason"), status(["DRAFT", "POSTED", "CANCELLED"]), c("id", "ID", "number")];
+    case "bins":
+      return [c("warehouseCode", "Warehouse"), c("code", "Bin"), c("name", "Name"), c("binType", "Type", "text", { options: ["RECEIVING", "STORAGE", "DISPLAY", "QC", "DAMAGED", "DISPATCH"] }), c("pickOrder", "Pick order", "number"), c("isActive", "Active"), c("id", "ID", "number")];
+    case "binMoves":
+      return [c("date", "Date", "date"), c("itemCode", "Item"), c("warehouseCode", "Warehouse"), c("binCode", "Bin"), c("serials", "Serial / lot"), c("qty", "Quantity", "number"), c("reference", "Reference"), c("id", "ID", "number")];
     case "ar-invoices": case "ar-cash-sales": return docCols(true);
     case "ap-bills": return docCols(false);
     case "documents": return [...docCols(true).slice(0, 2), c("kind", "Ledger", "text", { options: ["AR_INVOICE", "AP_BILL"] }), ...docCols(true).slice(2)];
