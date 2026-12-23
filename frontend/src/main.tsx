@@ -192,6 +192,7 @@ function Form({
       ],
   );
   const [allocations, setAllocations] = useState<Row>({}),
+    [roleIds, setRoleIds] = useState<number[]>([]),
     [permissions, setPermissions] = useState<Row[]>(
       () => initial?.permissions || [],
     ),
@@ -420,7 +421,7 @@ function Form({
           });
         delete b.csv;
       }
-      if (kind === "users") b.permissions = permissions;
+      if (kind === "users") { b.permissions = []; b.roleIds = roleIds; }
       await onSave(b);
     } catch (e: any) {
       setError(e.message);
@@ -909,64 +910,17 @@ function Form({
         )}
         {kind === "users" && (
           <>
-            <h3>Company permissions for staff</h3>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Module</th>
-                  <th>Read</th>
-                  <th>Write</th>
-                  <th>Approve</th><th>Delete masters</th><th>Bank role</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  "SALES",
-                  "PURCHASES",
-                  "INVENTORY",
-                  "ACCOUNTING",
-                  "BANKING",
-                  "FINANCE",
-                  "ASSETS",
-                  "CONTROLS",
-                  "REPAIRS",
-                  "REPORTS",
-                  "POS",
-                  ...(data.controlSettings?.[0]?.enableProjects ? ["PROJECTS"] : []),
-                ].map((moduleCode) => (
-                  <tr key={moduleCode}>
-                    <td>{moduleCode}</td>
-                    {["canRead", "canWrite", "canApprove", "canDelete"].map((key) => (
-                      <td key={key}>
-                        <input
-                          aria-label={`${moduleCode} ${key}`}
-                          type="checkbox"
-                          checked={
-                            !!permissions.find(
-                              (p) => p.moduleCode === moduleCode,
-                            )?.[key]
-                          }
-                          onChange={(e) =>
-                            setPermissions([
-                              ...permissions.filter(
-                                (p) => p.moduleCode !== moduleCode,
-                              ),
-                              {
-                                ...(permissions.find(
-                                  (p) => p.moduleCode === moduleCode,
-                                ) || {}),
-                                moduleCode,
-                                [key]: e.target.checked,
-                              },
-                            ])
-                          }
-                        />
-                      </td>
-                    ))}<td>{moduleCode==='BANKING'&&<select aria-label="Bank reconciliation role" value={permissions.find((p:Row)=>p.moduleCode===moduleCode)?.bankRole||'CLERK'} onChange={e=>setPermissions([...permissions.filter((p:Row)=>p.moduleCode!==moduleCode),{...(permissions.find((p:Row)=>p.moduleCode===moduleCode)||{}),moduleCode,bankRole:e.target.value}])}>{['CLERK','SUPERVISOR','FINANCE_MANAGER','AUDITOR'].map(r=><option key={r}>{r}</option>)}</select>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <h3>Access to this company</h3>
+            <p className="muted">Tick the roles this person gets in the company that is open now. Leave all unticked to create the user without access; give access later (also to other companies) under Administration › Users &amp; company access.</p>
+            <div className="role-picker">
+              {(data.roles || []).filter((r: Row) => r.isActive !== false).map((r: Row) => (
+                <label key={r.id} className="check">
+                  <input type="checkbox" checked={roleIds.includes(r.id)} onChange={(e) => setRoleIds(e.target.checked ? [...roleIds, r.id] : roleIds.filter((x) => x !== r.id))} />
+                  <span>{r.name}</span>
+                </label>
+              ))}
+              {!(data.roles || []).length && <span className="muted">This company has no roles yet: open Administration › Roles &amp; access rights and create the predefined roles.</span>}
+            </div>
           </>
         )}
       </fieldset>
@@ -1057,6 +1011,7 @@ function App() {
     const logout = () => {
       setUser(null);
       setData({});
+      setNotice("");
     };
     window.addEventListener("kruxus-logout", logout);
     api("/auth/me")
@@ -1064,7 +1019,7 @@ function App() {
         setUser(u);
         const cs = await api("/companies");
         setCompanies(cs);
-        if (!cs.some((c: Row) => c.id === companyId)) setCompanyId(cs[0]?.id);
+        if (!cs.some((c: Row) => c.id === companyId && (c.myRoleCount ?? 1) > 0)) setCompanyId((cs.find((c: Row) => (c.myRoleCount ?? 1) > 0) || cs[0])?.id);
       })
       .catch(() => {})
       .finally(() => setBooting(false));
@@ -1096,6 +1051,7 @@ function App() {
   async function login(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
+    setNotice("");
     setBusy(true);
     const f = new FormData(e.currentTarget);
     try {
@@ -1107,10 +1063,19 @@ function App() {
         tenant: tenant || undefined,
       });
       localStorage.setItem("kruxus_mern_token", r.accessToken);
-      setUser(r.user);
+      // 2.2.1: open a company where this person has roles, on the dashboard
+      // (not the previous user's company and screen).
       const cs = await api("/companies");
+      const last = Number(localStorage.getItem("kruxus_mern_company") || 0);
+      const withRoles = cs.filter((c: Row) => (c.myRoleCount ?? 1) > 0);
+      const pick = withRoles.find((c: Row) => c.id === last) || withRoles[0] || cs[0];
+      if (location.hash && location.hash !== "#dashboard") history.replaceState(null, "", "#dashboard");
+      setRoute("dashboard");
       setCompanies(cs);
-      setCompanyId(cs[0]?.id);
+      setCompanyId(pick?.id);
+      setUser(r.user);
+      if (!cs.length) setError("You have no company access yet. Ask your administrator to give you access and a role under Administration › Users & company access.");
+      else if (!withRoles.length) setNotice("You have access but no role in this company yet, so most screens are hidden. Ask your administrator to add a role.");
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -1184,6 +1149,14 @@ function App() {
     if (kind === "companies") {
       setCompanies(await api("/companies"));
       if (!panel?.record) setCompanyId(result.id);
+    }
+    if (kind === "users" && !panel?.record) {
+      setPanel(null);
+      const msg = result.accessToThisCompany ? `${result.fullName} can now sign in to ${company?.name}.` : `${result.fullName} was created without company access. Click "Give access" on their row and tick their roles.`;
+      if (!result.accessToThisCompany) navigate("users-access");
+      setTimeout(() => setNotice(msg), 60);
+      load(true);
+      return;
     }
     if (result.preview) {
       setDetail(result);
@@ -1809,12 +1782,13 @@ function App() {
       />
     );
   }
-  const flags = data.controlSettings?.[0] || {};
+  // 2.2.2: data.features = what the server allows for this company (setting AND licence).
+  const flags = { ...(data.controlSettings?.[0] || {}), ...(data.features || {}) };
   const featureOff = (id: string) => {
     const off = (f: string) => flags[f] === false;
     if (["productionBatches", "boms", "ws-production"].includes(id)) return flags.enableManufacturing !== true;
-    if (["pos", "posSessions", "posSales", "posReturns", "ws-pos"].includes(id)) return flags.enablePos !== true && !(data.posSessions || []).length;
-    if (["repairs", "repairReservations", "warrantyClaims", "ws-repairs"].includes(id)) return flags.enableService !== true && !(data.repairs || []).length;
+    if (["pos", "posSessions", "posSales", "posReturns", "ws-pos"].includes(id)) return flags.enablePos !== true;
+    if (["repairs", "repairReservations", "warrantyClaims", "ws-repairs"].includes(id)) return flags.enableService !== true;
     if (id === "dispatches") return off("enableDispatch") && flags.invoiceStockMode !== "ON_GIN";
     if (["ws-projects", "project-dashboard", "project-reports", "jobs", "jobBudgets", "ious", "timesheets", "jobIssues", "jobAllocations", "resources", "jobCostCategories"].includes(id)) return flags.enableProjects !== true;
     if (id === "access-guide") return user?.role !== "ADMIN";
@@ -1828,8 +1802,16 @@ function App() {
     if (["ws-inventory", "stocks", "stockMoves", "stockTags", "stockCounts", "adjustment", "transfer", "value-adjustment", "stock-dashboard", "bins", "bin-move", "bin-stock", "binMoves", "stockAdjustments"].includes(id)) return off("enableInventory");
     return false;
   };
-  const allowed = (id: string) => !featureOff(id) && allowedBase(id);
-  const allowedBase = (id: string) => ['dashboard','search','my-approvals'].includes(id) || (id === 'tenants' ? user?.role === 'ADMIN' && (user?.tenant || 'main') === 'main' : false) || can(moduleFor(id)) || (['documents','orders','settlements','credits','advances','fulfillments','foreign-settlement'].includes(id) && can('PURCHASES'));
+  // 2.2.2: reports need read rights on their own area, as on the server.
+  const REPORT_AREA: Record<string, string> = { stockByStore: "INVENTORY", stockLedger: "INVENTORY", inventoryValuation: "INVENTORY", batchReport: "INVENTORY", fgAgeing: "INVENTORY", wastageSummary: "INVENTORY", highValueControl: "INVENTORY", salesByCategory: "SALES", salesByItem: "SALES", salesByRep: "SALES", topCustomers: "SALES", customerAgeing: "SALES", invoicedNotDispatched: "SALES", grossMargin: "SALES", openPurchaseOrders: "PURCHASES", topSuppliers: "PURCHASES", rmPriceTrend: "PURCHASES", grni: "PURCHASES" };
+  const financeReader = () => can("ACCOUNTING") || can("FINANCE") || can("BANKING");
+  const reportOk = (d: string) => can("REPORTS") && (REPORT_AREA[d] ? can(REPORT_AREA[d]) : financeReader());
+  const allowed = (id: string) => {
+    if (id.startsWith("erp-reports?d=")) return reportOk(id.slice("erp-reports?d=".length));
+    if (["fin-statements", "erp-statements", "ledger", "month-end", "reports"].includes(id) && !financeReader()) return false;
+    return !featureOff(id) && allowedBase(id);
+  };
+  const allowedBase = (id: string) => ['dashboard','search','my-approvals'].includes(id) || (id === 'tenants' ? user?.role === 'ADMIN' && (user?.tenant || 'main') === 'main' : false) || can(moduleFor(id)) || (['documents','orders','settlements','credits','advances','foreign-settlement'].includes(id) && can('PURCHASES')) || (id === 'fulfillments' && can('SALES')) || (['purchase-orders','grn'].includes(id) && can('INVENTORY', 'canWrite'));
   if (booting) return <p className="loading">Restoring session…</p>;
   if (!user)
     return (
@@ -1878,7 +1860,7 @@ function App() {
           </div>
         </div>
         <WorkspaceNav view={view} scope={`kruxus:${user.id}:${company?.id}`} allowed={allowed}/>
-        <div className="sidebar-foot">KRUXUS 2.2.0{refreshing ? " · refreshing…" : ""}</div>
+        <div className="sidebar-foot">KRUXUS 2.2.2{refreshing ? " · refreshing…" : ""}</div>
       </aside>
       <main>
         <header className="topbar">
@@ -2024,7 +2006,13 @@ function App() {
             </div>
           ) : (
             <>
-              {view.startsWith("ws-") ? (
+              {company && data.features && !["dashboard", "search", "my-approvals"].includes(view) && !view.startsWith("ws-") && !allowed(route.startsWith("erp-reports") ? route : view) ? (
+                <div className="card">
+                  <h2>Not available</h2>
+                  <p>{featureOff(view) ? `This area is switched off for ${company.name}. An administrator can switch it on under Administration › Features, if your licence includes it.` : `Your roles in ${company.name} do not include this screen. Ask your administrator to add a role under Administration › Users & company access.`}</p>
+                  <button className="btn secondary" onClick={() => navigate("dashboard")}>Back to dashboard</button>
+                </div>
+              ) : view.startsWith("ws-") ? (
                 <SegmentHub id={view.slice(3)} data={data} allowed={allowed} currency={company?.baseCurrency || "LKR"} />
               ) : view === "tenants" ? (
                 <TenantConsole />
@@ -2080,8 +2068,22 @@ function App() {
                 <ControlSettings data={data} company={company!} perform={perform} isAdmin={user.role === "ADMIN"} />
               ) : view === "dashboard" ? (
                 <>
-                  {can("REPORTS") && <Cockpit company={company!} data={data} allowed={allowed} />}
-                  <ManagementDashboard company={company!} refresh={loadedAt} canReport={can("REPORTS")} />
+                  {can("REPORTS") && (can("ACCOUNTING") || can("FINANCE") || can("BANKING")) ? (
+                    <>
+                      <Cockpit company={company!} data={data} allowed={allowed} />
+                      <ManagementDashboard company={company!} refresh={loadedAt} canReport />
+                    </>
+                  ) : (
+                    <div className="card">
+                      <h2>Welcome, {user.fullName}</h2>
+                      <p>Your roles in {company?.name} give you these areas. Choose one from the menu; financial figures are shown to finance roles only.</p>
+                      <div className="quick-links">
+                        {[["pos", "Point of sale"], ["bin-stock", "Where is it?"], ["grn", "Goods receipts"], ["purchase-orders", "Purchase orders"], ["stocks", "Stock on hand"], ["ar-invoices", "Customer invoices"], ["project-dashboard", "Projects"], ["my-approvals", "My approvals"]]
+                          .filter(([id]) => allowed(id))
+                          .map(([id, label]) => <button key={id} className="btn secondary" onClick={() => navigate(id)}>{label}</button>)}
+                      </div>
+                    </div>
+                  )}
                 </>
               ) : view === "dashboard-legacy" ? (
                 <>

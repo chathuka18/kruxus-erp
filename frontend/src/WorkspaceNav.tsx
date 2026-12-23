@@ -158,7 +158,9 @@ export function WorkspaceNav({
     visible = workspaces.filter((w) => allowed("ws-" + w.id) &&
       Object.values(w.sections)
         .flat()
-        .some((id) => valid.has(baseId(id))),
+        // 2.2.2: a workspace shows only if one of its own screens is allowed
+        // (screens everyone has, like My approvals, do not count).
+        .some((id) => !["my-approvals", "report-catalog", "dashboard", "search", "items", "warehouses", "bins", "accounts", "taxRates", "paymentMethods", "customers", "suppliers"].includes(baseId(id)) && valid.has(baseId(id)) && allowed(id)),
     ),
     selected = visible.find((w) => w.id === open);
   const show = (id: string) => {
@@ -176,7 +178,7 @@ export function WorkspaceNav({
   const section = (name: string, ids: string[]) => {
     const links = ids.filter(
       (id) =>
-        valid.has(baseId(id)) &&
+        valid.has(baseId(id)) && allowed(id) &&
         `${linkTitle(id)} ${id}`.toLowerCase().includes(query.toLowerCase()),
     );
     return links.length ? (
@@ -322,7 +324,7 @@ export function WorkspaceNav({
                   {Object.values(selected.sections)[0]
                     .filter(
                       (id) =>
-                        valid.has(baseId(id)) &&
+                        valid.has(baseId(id)) && allowed(id) && allowed(id) &&
                         `${linkTitle(id)} ${id}`
                           .toLowerCase()
                           .includes(query.toLowerCase()),

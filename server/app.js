@@ -158,6 +158,7 @@ app.use(
 );
 app.get("/api/v1/auth/me", (req, res) => res.json(publicUser(req.user)));
 function permitted(user, c, module, action = "READ") {
+  if (Array.isArray(module)) return module.some((m) => permitted(user, c, m, action));
   if (user.role === "ADMIN") return true;
   return (user.permissions || []).some(
     (p) =>
@@ -185,7 +186,7 @@ function permission(req, c, module, action = "READ") {
     );
 }
 async function readStore(req) {
-  const c = positive(req.query.companyId || req.body.companyId, "Company");
+  const c = positive(req.query?.companyId || req.body?.companyId, "Company");
   const { db } = await connect();
   const company = await db
     .collection("companies")
@@ -233,6 +234,23 @@ async function mutate(req, res, work) {
   });
   res.json(result);
 }
+// 2.2.2: who may READ a row. Purchase orders and goods receipts are also
+// readable with Inventory rights (store keepers receive against them);
+// supplier bills and payments stay with Purchasing.
+const readModule = (kind, row) =>
+  (kind === "orders" || kind === "fulfillments") && row?.kind === "PURCHASE" ? ["PURCHASES", "INVENTORY"] : resourceModule(kind, row);
+// 2.2.2: each report needs Reports read AND read rights on its own area.
+const REPORT_AREA = {
+  stockByStore: "INVENTORY", stockLedger: "INVENTORY", inventoryValuation: "INVENTORY", batchReport: "INVENTORY", fgAgeing: "INVENTORY", wastageSummary: "INVENTORY", highValueControl: "INVENTORY",
+  salesByCategory: "SALES", salesByItem: "SALES", salesByRep: "SALES", topCustomers: "SALES", customerAgeing: "SALES", invoicedNotDispatched: "SALES", grossMargin: "SALES",
+  openPurchaseOrders: "PURCHASES", topSuppliers: "PURCHASES", rmPriceTrend: "PURCHASES", grni: "PURCHASES",
+};
+const FINANCE_AREAS = ["ACCOUNTING", "FINANCE", "BANKING"];
+function reportPermission(req, c, name) {
+  permission(req, c, "REPORTS");
+  const area = REPORT_AREA[name] || FINANCE_AREAS;
+  if (!permitted(req.user, c, area, "READ")) fail(`This report needs ${Array.isArray(area) ? "accounting or finance" : area.toLowerCase()} read rights`, 403);
+}
 const resourceModule = (kind, row) =>
   kind === "expenses"
     ? row.entityType === "BANK"
@@ -258,6 +276,7 @@ app.get(
         phone: c.phone,
         taxNumber: c.taxNumber,
         schemaVersion: c.schemaVersion || 15,
+        myRoleCount: req.user.role === "ADMIN" ? 99 : ((req.user.companyRoles || []).find((x) => x.companyId === c.id)?.roleIds || []).length + (req.user.permissions || []).filter((p) => p.companyId === c.id).length,
       })),
     );
   }),
@@ -287,6 +306,12 @@ app.post(
         name,
         currency,
       );
+      // 2.2.1: a new company gets its roles and standard set-up at once, so
+      // access can be given before anyone opens the company.
+      const ns = new Store(s.db, s.session, counter.value, req.user.id);
+      await platform.seedRoles(ns);
+      await cheques.seedLayout(ns);
+      await erp.upgrade(ns);
       return { id: counter.value, name, baseCurrency: currency };
     }),
   ),
@@ -335,9 +360,9 @@ app.get(
       (
         await s.db
           .collection("users")
-          .find({ id: { $in: c.memberIds } })
+          .find({})
           .toArray()
-      ).map(publicUser),
+      ).map((u) => ({ ...publicUser(u), accessToThisCompany: u.role === "ADMIN" || (c.memberIds || []).includes(u.id) })),
     );
   }),
 );
@@ -372,16 +397,23 @@ app.post(
         tokenVersion: 1,
         permissions,
       };
+      // 2.2.1: creating a user no longer gives silent, role-less access to the
+      // company that happens to be open. Access is given with roles, here
+      // (roleIds) or under Administration › Users & company access.
+      const roleIds = [...new Set((b.roleIds || []).map(Number).filter(Boolean))];
+      for (const id of roleIds) await domain.active(s, "roles", id);
+      user.companyRoles = roleIds.length ? [{ companyId: s.companyId, roleIds }] : [];
       await s.collection("users").insertOne(user, { session: s.session });
-      await s
-        .collection("companies")
-        .updateOne(
-          { id: s.companyId },
-          { $addToSet: { memberIds: user.id } },
-          { session: s.session },
-        );
-      await s.audit("USER_CREATED", user.id);
-      return publicUser(user);
+      if (roleIds.length || b.role === "ADMIN" || permissions.length)
+        await s
+          .collection("companies")
+          .updateOne(
+            { id: s.companyId },
+            { $addToSet: { memberIds: user.id } },
+            { session: s.session },
+          );
+      await s.audit("USER_CREATED", user.id, { roleIds });
+      return { ...publicUser(user), accessToThisCompany: !!(roleIds.length || b.role === "ADMIN" || permissions.length) };
     }),
   ),
 );
@@ -508,7 +540,7 @@ app.get(
     if (domain.TYPES[kind]?.module === "PROJECTS" && !(await projects.enabled(s))) return res.json([]);
     let rows = await s.all(kind, filter);
     rows = rows.filter((r) =>
-      permitted(req.user, s.companyId, resourceModule(kind, r), "READ"),
+      permitted(req.user, s.companyId, readModule(kind, r), "READ"),
     );
     if (kind === "stocks")
       rows = rows.map((r) => ({ ...r, quantity: r.quantity4 / 10000 }));
@@ -941,7 +973,7 @@ app.get(
   "/api/v1/reports/datasets/:dataset",
   wrap(async (req, res) => {
     const s = await readStore(req);
-    permission(req, s.companyId, "REPORTS");
+    reportPermission(req, s.companyId, req.params.dataset);
     res.json((await analytics.erpDataset(s, req.params.dataset, req.query)) ?? (await dataset(s, req.params.dataset, req.query)));
   }),
 );
@@ -949,7 +981,7 @@ app.get(
   "/api/v1/reports/:kind",
   wrap(async (req, res) => {
     const s = await readStore(req);
-    permission(req, s.companyId, "REPORTS");
+    reportPermission(req, s.companyId, req.params.kind);
     res.json(
       (await enterprise.reporting(s, req.params.kind, req.query)) ||
         (await domain.report(
@@ -985,18 +1017,18 @@ case 'nightly':bankRecon.requireSupervisor(s);return bankRecon.nightly(s);
 default:fail('Unknown banking action',404);}})));
 app.get('/api/v1/bank/missing-references',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');res.json(await bankReference.missingReferences(s));}));
 app.post('/api/v1/bank/repair-reference',wrap(async(req,res)=>mutate(req,res,async s=>{permission(req,s.companyId,'BANKING','WRITE');return bankReference.repairReference(s,req.body);}))); 
-app.get("/api/v1/erp/statements/:kind", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "REPORTS"); res.json(await statements.statement(s, req.params.kind, req.query)); }));
-app.get("/api/v1/erp/ledger", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "REPORTS"); res.json(await statements.accountLedger(s, req.query)); }));
-app.get("/api/v1/erp/dashboard/:kind", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "REPORTS"); res.json(await analytics.dashboard(s, req.params.kind, req.query)); }));
+app.get("/api/v1/erp/statements/:kind", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await statements.statement(s, req.params.kind, req.query)); }));
+app.get("/api/v1/erp/ledger", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await statements.accountLedger(s, req.query)); }));
+app.get("/api/v1/erp/dashboard/:kind", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await analytics.dashboard(s, req.params.kind, req.query)); }));
 app.get("/api/v1/erp/sequences", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "CONTROLS"); res.json(await numbering.listSequences(s)); }));
 app.post("/api/v1/erp/sequences", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "CONTROLS", "WRITE"); return numbering.saveSequence(s, req.body); })));
 app.get("/api/v1/erp/sequence-mode", wrap(async (req, res) => { const s = await readStore(req); res.json(Object.fromEntries((await numbering.listSequences(s)).map((x) => [x.code, x.mode]))); }));
 app.get("/api/v1/erp/bank-rec", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "BANKING"); res.json(await erp.bankRecView(s, req.query)); }));
 app.post("/api/v1/erp/bank-rec", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "BANKING", "WRITE"); return erp.saveBankRec(s, req.body); })));
 app.post("/api/v1/erp/bank-rec/:id/reopen", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "BANKING", "APPROVE"); return erp.undoBankRec(s, req.params.id); })));
-app.get("/api/v1/erp/month-end", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "REPORTS"); res.json(await erp.monthEnd(s, req.query)); }));
+app.get("/api/v1/erp/month-end", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await erp.monthEnd(s, req.query)); }));
 app.get("/api/v1/projects/status", wrap(async (req, res) => { const s = await readStore(req); res.json({ enabled: await projects.enabled(s), canRead: permitted(req.user, s.companyId, "PROJECTS"), canApprove: permitted(req.user, s.companyId, "PROJECTS", "APPROVE"), isAdmin: req.user.role === "ADMIN" }); }));
-app.post("/api/v1/projects/activate", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Only an administrator can activate or deactivate the Projects module", 403); return projects.activate(s, req.body.enabled !== false); })));
+app.post("/api/v1/projects/activate", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Only an administrator can activate or deactivate the Projects module", 403); if (req.body.enabled !== false && !platform.licensed(await platform.licence(), "enableProjects")) fail("Projects & job costing is not in your licence. Contact your service provider.", 403); return projects.activate(s, req.body.enabled !== false); })));
 app.get("/api/v1/projects/jobs/:id/summary", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "PROJECTS"); res.json(await projects.summary(s, positive(req.params.id), req.query)); }));
 app.get("/api/v1/projects/dashboard/:kind", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "PROJECTS"); res.json(await projects.projectDashboard(s, req.params.kind, req.user)); }));
 app.get("/api/v1/projects/report/:kind", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "PROJECTS"); const rows = await projects.dataset(s, req.params.kind, req.query); if (rows === null) fail("Unknown project report or module inactive", 404); res.json(rows); }));
@@ -1007,8 +1039,9 @@ app.post("/api/v1/projects/access/:userId", wrap(async (req, res) => mutate(req,
   const target = await s.db.collection("users").findOne({ id: positive(req.params.userId) }, { session: s.session });
   if (!target) fail("User not found", 404);
   const company = await s.db.collection("companies").findOne({ id: s.companyId }, { session: s.session });
-  if (!company.memberIds.includes(target.id)) fail("User is not a member of this company", 403);
   const incoming = validatePermissions(req.body.permissions || [], s.companyId);
+  // 2.2.1: applying a template gives access to this company if the user had none.
+  if (!company.memberIds.includes(target.id) && incoming.length) await s.db.collection("companies").updateOne({ id: s.companyId }, { $addToSet: { memberIds: target.id } }, { session: s.session });
   const mode = req.body.mode === "REPLACE" ? "REPLACE" : "MERGE";
   const others = (target.permissions || []).filter((p) => p.companyId !== s.companyId);
   let mine = mode === "REPLACE" ? [] : (target.permissions || []).filter((p) => p.companyId === s.companyId);
@@ -1036,7 +1069,7 @@ app.get(
   "/api/v1/search",
   wrap(async (req, res) => {
     const s = await readStore(req);
-    res.json(await universalSearch(s,req.user,req.query,permitted,resourceModule));
+    res.json(await universalSearch(s,req.user,req.query,(u,c,m,a)=>!(typeof m==="string"&&req.disabledModules?.has(m))&&permitted(u,c,m,a),readModule));
   }),
 );
 app.get(
@@ -1059,6 +1092,8 @@ app.get(
         !permitted(req.user, s.companyId, domain.TYPES[kind]?.module, "READ")
       )
         continue;
+      // 2.2.2: nothing from an area switched off for this company.
+      if (req.disabledModules?.has(domain.TYPES[kind]?.module)) continue;
       if (
         domain.TYPES[kind]?.module !== "TRADE" &&
         kind !== "expenses" && kind !== "controlSettings" &&
@@ -1074,12 +1109,14 @@ app.get(
         : await s.all(kind);
       data[kind] = rows
         .filter((r) =>
-          kind === "controlSettings" || permitted(req.user, s.companyId, resourceModule(kind, r), "READ"),
+          kind === "controlSettings" || (permitted(req.user, s.companyId, readModule(kind, r), "READ") && !req.disabledModules?.has(resourceModule(kind, r))),
         )
         .map((r) =>
           kind === "stocks" ? { ...r, quantity: r.quantity4 / 10000 } : kind==='bankAccounts'?{...r,accountNumber:'••••'+String(r.accountNumber||'').slice(-4)}:r,
         );
     }));
+    // 2.2.2: the effective switches (company setting AND licence) so menus match what the server allows.
+    data.features = await platform.features(s);
     // Names of the company's users (for approvals, delegation and history), never their rights.
     data.users = await s.db.collection("users").find({ id: { $in: (await s.db.collection("companies").findOne({ id: s.companyId })).memberIds || [] } }, { projection: { _id: 0, id: 1, fullName: 1, email: 1, isActive: 1 } }).toArray();
     // Every user who can tag documents sees the open job list (number, name, status only).

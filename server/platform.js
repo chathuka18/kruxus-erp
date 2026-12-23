@@ -28,7 +28,7 @@ export async function licence() {
   const t = await findTenant(currentTenant());
   return { plan: t.plan || "UNLIMITED", features: Array.isArray(t.licensedFeatures) ? t.licensedFeatures : null, maxCompanies: Number(t.maxCompanies || 0), maxUsers: Number(t.maxUsers || 0), validUntil: t.validUntil || null };
 }
-const licensed = (lic, key) => !lic.features || lic.features.includes(key);
+export const licensed = (lic, key) => !lic.features || lic.features.includes(key);
 export async function setLicence(code, b) {
   if (code === "main") fail("The main tenant has no licence limits");
   const keys = FEATURES.map(([k]) => k);
@@ -151,14 +151,22 @@ export const ROLE_TEMPLATES = [
   ["AR_CLERK", "AR clerk", "Enters customer invoices, credit memos and receipts.", { SALES: "RW", ACCOUNTING: "R", REPORTS: "R" }],
   ["PURCHASING_OFFICER", "Purchasing officer", "Requisitions, quotations and purchase orders.", { PURCHASES: "RW", INVENTORY: "R", REPORTS: "R" }],
   ["PURCHASING_MANAGER", "Purchasing manager", "Approves requisitions and purchase orders.", { PURCHASES: "RWA", INVENTORY: "R", REPORTS: "R" }],
-  ["STORE_KEEPER", "Store keeper", "Goods receipts, issues, transfers and stock counts.", { INVENTORY: "RW", PURCHASES: "R", REPORTS: "R" }],
+  ["STORE_KEEPER", "Store keeper", "Goods receipts against purchase orders, bin moves, transfers and stock counts. Sees purchase orders to receive them, not supplier bills or payments.", { INVENTORY: "RW", REPORTS: "R" }],
+  ["CASHIER", "Cashier (POS)", "Opens and closes a POS session, sells and takes returns. Sees customers and stock, not supplier bills, banking or financial reports.", { POS: "RW", SALES: "RW", INVENTORY: "R" }],
   ["PRODUCTION_OFFICER", "Production officer", "Production batches, material issues and completions.", { INVENTORY: "RW", REPORTS: "R" }],
   ["SALES_OFFICER", "Sales officer", "Quotations, sales orders and invoices.", { SALES: "RW", INVENTORY: "R", REPORTS: "R" }],
   ["PROJECT_MANAGER", "Project manager", "Jobs, budgets, timesheets and job approvals.", { PROJECTS: "RWA", REPORTS: "R", PURCHASES: "R" }],
   ["AUDITOR", "Auditor (read only)", "Reads everything, changes nothing.", ALL("R")],
 ];
+// 2.2.2: system roles whose rights were narrowed; updated only if nobody edited them.
+const OLD_TEMPLATES = { STORE_KEEPER: { INVENTORY: "RW", PURCHASES: "R", REPORTS: "R" } };
+const sameRights = (a, b) => JSON.stringify([...a].sort((x, y) => x.moduleCode.localeCompare(y.moduleCode))) === JSON.stringify([...b].sort((x, y) => x.moduleCode.localeCompare(y.moduleCode)));
 export async function seedRoles(s) {
   const have = await s.all("roles");
+  for (const [code, , description, spec] of ROLE_TEMPLATES) {
+    const r = have.find((x) => x.code === code && x.isSystem);
+    if (r && OLD_TEMPLATES[code] && sameRights(r.permissions || [], P(OLD_TEMPLATES[code]))) await s.set("roles", r.id, { permissions: P(spec), description });
+  }
   const added = [];
   for (const [code, name, description, spec] of ROLE_TEMPLATES) {
     if (have.some((r) => r.code === code)) continue;
@@ -220,6 +228,8 @@ export async function setAccess(s, userId, b) {
   const roleIds = [...new Set((b.roleIds || []).map(Number))];
   for (const id of roleIds) await d.active(s, "roles", id);
   const access = b.access !== false;
+  if (access && target.role !== "ADMIN" && !roleIds.length && !(target.permissions || []).some((p) => p.companyId === s.companyId))
+    fail("Tick at least one role: access without a role shows the person almost nothing");
   if (!access && target.role === "ADMIN") fail("A system administrator always has access to every company");
   const others = (target.companyRoles || []).filter((x) => x.companyId !== s.companyId);
   const companyRoles = access ? [...others, { companyId: s.companyId, roleIds }] : others;

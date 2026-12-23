@@ -1,6 +1,6 @@
 # KRUXUS — MERN source project
 
-**Current release: 2.2.0.** Bins inside warehouses (put-away, serial-by-bin search, pick rules, QC bins), approved stock adjustments, store-keeper goods receipts, zero-rated/exempt VAT lines and SSCL accrual. Read [docs/RELEASE-2.2.md](docs/RELEASE-2.2.md).
+**Current release: 2.2.2** (company- and user-wise area restrictions audited and fixed; see docs/RELEASE-2.2.md). Bins inside warehouses (put-away, serial-by-bin search, pick rules, QC bins), approved stock adjustments, store-keeper goods receipts, zero-rated/exempt VAT lines and SSCL accrual. Read [docs/RELEASE-2.2.md](docs/RELEASE-2.2.md).
 
 **2.1.0:** Cheque printing on CTS leaves with calibrated layouts, payment methods from one master, and provider licence controls per tenant (features, companies, users, expiry). Read [docs/RELEASE-2.1.md](docs/RELEASE-2.1.md).
 

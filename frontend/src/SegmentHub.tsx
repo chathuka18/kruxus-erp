@@ -28,8 +28,12 @@ function kpis(id: string, data: Row): [string, string, string?][] {
 export function SegmentHub({ id, data, allowed, currency }: { id: string; data: Row; allowed: (id: string) => boolean; currency: string }) {
   const w = workspaces.find((x) => x.id === id);
   if (!w) return <p>Unknown workspace.</p>;
-  const ok = (link: string) => allowed(link === "ar-statement-report" ? "report-catalog" : link.split("?")[0]);
-  const figures = kpis(id, { ...data, __currency: currency });
+  // 2.2.2: report links are checked with their report name; the area's own
+  // figures show only to people who can open the area's main screens.
+  const ok = (link: string) => allowed(link === "ar-statement-report" ? "report-catalog" : link.startsWith("erp-reports?d=") ? link : link.split("?")[0]);
+  const OWN: Record<string, string[]> = { sales: ["ar-invoices"], purchasing: ["purchase-orders"], pos: ["posSales", "pos"], inventory: ["stocks"], payables: ["ap-bills"], receivables: ["ar-invoices"], banking: ["cashTransactions"], finance: ["journals"], "fixed-assets": ["assets"], tax: ["taxRates"], projects: ["jobs"], production: ["productionBatches"], repairs: ["repairs"] };
+  const showFigures = (OWN[id] || []).some((v) => allowed(v)) || !OWN[id];
+  const figures = showFigures ? kpis(id, { ...data, __currency: currency }) : [];
   const [first, ...rest] = Object.entries(w.sections);
   return (
     <div className="segment-hub">
