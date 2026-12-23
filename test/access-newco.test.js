@@ -32,7 +32,7 @@ const rs = (n) => Math.round(n * 100);
 const out = {};
 test("2.2.1: a new user gets access to a new company with roles", async () => {
   const A = host;
-  const co = await as(A, "/companies", { companyId: 1, name: "New Co (Pvt) Ltd", baseCurrency: "LKR" });
+  const co = await as(A, "/companies", { setupMode: "STANDARD", companyId: 1, name: "New Co (Pvt) Ltd", baseCurrency: "LKR" });
   const C = co.id;
   // roles exist at once, before anyone opens the company
   const acc0 = await as(A, `/access?companyId=${C}`);

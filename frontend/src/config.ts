@@ -537,6 +537,7 @@ modules
   .items.push(["stockTags", "Lot and serial stock"]);
 schemas.companies = [
   f("name", "text", { required: true }),
+  f("setupMode", "select", { options: ["CLEAN", "STANDARD"], title: "Start with", hint: "CLEAN: empty company — you build the chart of accounts, stores, tax codes and roles. STANDARD: template chart and masters." }),
   f("baseCurrency", "text", {
     required: true,
     hint: "Three-letter currency code. Immutable after creation.",
@@ -1061,7 +1062,6 @@ modules.push({
     ["resources", "Resources"],
     ["jobCostCategories", "Job cost categories"],
     ["project-reports", "Project reports"],
-    ["access-guide", "Team access guide"],
   ],
 });
 
@@ -1222,11 +1222,12 @@ Object.assign(views, {
 modules.push({
   group: "Platform",
   items: [
-    ["implementation", "Implementation checklist (go-live)"],
     ["tenants", "Tenants (client databases)"],
-    ["users-access", "Users & company access"],
+    ["users-access", "Company roles & access"],
     ["roles", "Roles & access rights"],
-    ["features", "Enable / disable features"],
+    ["features", "Modules"],
+    ["company-branding", "Branding"],
+    ["account-mapping", "Account mapping"],
     ["approvalMaps", "Approval maps"],
     ["my-approvals", "My approvals"],
     ["automationSchedules", "Automation schedules"],

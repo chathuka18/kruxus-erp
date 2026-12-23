@@ -29,7 +29,7 @@ export async function seedLakrasaDemo(api, admin, opts = {}) {
   const domain = opts.domain || "lakrasa-demo.test";
   const A = await api.login(admin.email, admin.password);
   const home = (await api.call(A, "get", "/companies"))[0];
-  const company = await api.call(A, "post", "/companies", { companyId: home.id, name: "Lakrasa Demo", baseCurrency: "LKR" });
+  const company = await api.call(A, "post", "/companies", { companyId: home.id, name: "Lakrasa Demo", baseCurrency: "LKR", setupMode: "STANDARD" });
   const C = company.id;
   const as = (tok) => ({
     get: (p) => api.call(tok, "get", p + (p.includes("?") ? "&" : "?") + "companyId=" + C),

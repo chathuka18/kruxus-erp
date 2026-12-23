@@ -19,8 +19,7 @@ export function BinStock({ company, data, onMove }: { company: Row; data: Record
   return (
     <div>
       <div className="card">
-        <p>Find any unit by serial or lot number, or list what sits in each bin. Bins are set up per warehouse under Inventory › Profiles › Bins; a warehouse without bins is shown by its warehouse totals in Stock by store instead.</p>
-        {noBins && <p className="muted">No bins yet. Create the first bin of a warehouse and it takes over all stock already in that warehouse; then use Bin move to put stock away.</p>}
+        {noBins && <p className="muted">No bins set up</p>}
         <form className="editor-grid" onSubmit={(e) => { e.preventDefault(); load(); }}>
           <label>Serial / lot contains<input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="e.g. DL5540-0006" aria-label="Serial or lot" /></label>
           <label>Warehouse<select value={wh} onChange={(e) => setWh(e.target.value)}><option value="">All</option>{(data.warehouses || []).map((w) => <option key={w.id} value={w.id}>{w.code} – {w.name}</option>)}</select></label>

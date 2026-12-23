@@ -235,10 +235,9 @@ try {
   await page.getByRole("checkbox", { name: "Projects & job costing" }).click();
   await page.getByRole("button", { name: "Deactivate Projects" }).waitFor({ timeout: 15000 });
   await shot("20-projects-switch");
-  await go("access-guide");
-  await page.getByText("Team access templates").waitFor();
-  await page.getByRole("button", { name: /Project managers/ }).click();
-  await shot("21-access-guide");
+  await go("features");
+  await page.getByText("Core business").waitFor();
+  await shot("21-modules");
   steps.push("Admin activates Projects; access guide offers team templates");
   ws = await call("/workspace?companyId=1");
   const emp = await call("/data/resources", { code: "E-01", name: "Site engineer", resourceType: "EMPLOYEE", costRateMinor: 200000 });

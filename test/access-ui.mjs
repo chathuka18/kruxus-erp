@@ -49,7 +49,7 @@ try {
   await page.getByLabel("Password").fill(process.env.BOOTSTRAP_PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByText(/Company settings updated/).waitFor({ timeout: 20000 });
-  const co = await call("/companies", { name: "New Co (Pvt) Ltd", baseCurrency: "LKR" });
+  const co = await call("/companies", { setupMode: "STANDARD", name: "New Co (Pvt) Ltd", baseCurrency: "LKR" });
   await call("/users", { email: "new@co.test", fullName: "New Person", password: "Newco-user-2026-x", role: "STAFF", permissions: [] });
   page.on("console", (m) => { if (m.type() === "error") errors.push("console " + m.text()); });
   await page.reload(); await page.waitForTimeout(2500);
@@ -57,6 +57,7 @@ try {
   await page.waitForTimeout(3000);
   await page.screenshot({ path: out + "/acc-00.png" });
   await page.evaluate(() => (location.hash = "users-access")); await page.waitForTimeout(2000);
+  await page.getByRole("tab", { name: "Users" }).click(); await page.waitForTimeout(500);
   await page.screenshot({ path: out + "/acc-01.png" });
   const row = page.locator("tr", { hasText: "new@co.test" });
   await row.getByRole("button").first().click().catch((e) => errors.push("btn " + e.message.slice(0, 100)));

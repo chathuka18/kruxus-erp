@@ -4,6 +4,7 @@
 // bank entries, IOU settlements, material issues, timesheets, overhead allocations).
 // Commitments come from confirmed purchase orders not yet billed; budgets, IOUs,
 // milestones and closure add control around those postings.
+import * as amap from "./accounts-map.js";
 import { fail } from "./db.js";
 import { num, positive, text, date, scaled, today, version } from "./values.js";
 import * as d from "./domain.js";
@@ -38,14 +39,19 @@ export async function activate(s, on) {
   if (on) {
     const accounts = await s.all("accounts");
     const byCode = new Map(accounts.map((a) => [a.code, a]));
-    for (const [code, name, accountType, normalBalance, parent, reportGroup] of ACCOUNTS) {
+    // 2.3: a clean company uses its own chart: categories post to the mapped project cost account.
+    const company = await s.collection("companies").findOne({ id: s.companyId }, { session: s.session });
+    const clean = company?.setupMode === "CLEAN";
+    const base = clean ? await amap.find(s, "5100") : null;
+    if (clean && !base) fail('Map the "Project cost (default)" account under General ledger › Account mapping before switching Projects on');
+    for (const [code, name, accountType, normalBalance, parent, reportGroup] of clean ? [] : ACCOUNTS) {
       if (byCode.has(code)) continue;
       const row = await s.add("accounts", { code, name, accountType, normalBalance, isActive: true, isCashAccount: false, parentId: parent ? byCode.get(parent)?.id || null : null, reportGroup, description: "" });
       byCode.set(code, row);
     }
     const cats = await s.all("jobCostCategories");
     for (const [code, name, acct, kind] of CATEGORIES)
-      if (!cats.some((c) => c.code === code)) await s.add("jobCostCategories", { code, name, accountId: byCode.get(acct).id, kind, isActive: true });
+      if (!cats.some((c) => c.code === code)) await s.add("jobCostCategories", { code, name, accountId: (byCode.get(acct) || base).id, kind, isActive: true });
     if (!settings.jobCategories) await s.set("controlSettings", settings.id, { jobCategories: ["SERVICE", "CONTRACT", "INSTALLATION", "MAINTENANCE", "CONSULTING", "INTERNAL"], revenueCategories: ["CONTRACT", "MILESTONE", "VARIATION", "REIMBURSABLE", "OTHER"], projectBudgetControl: "WARN", iouSettleDays: 14 });
   }
   await s.set("controlSettings", settings.id, { enableProjects: !!on, projectsActivatedBy: s.userId, projectsActivatedAt: new Date().toISOString() });
@@ -176,7 +182,7 @@ export async function jobAction(s, id, action, b) {
     if (!j.customerId) fail("Set the job customer before billing");
     s.projectApprover = s.projectApprover || false;
     const settings = await d.controls(s);
-    const revenue = (await s.all("accounts", { code: "4200" }))[0];
+    const revenue = (await amap.find(s, "4200"));
     const customer = await s.get("customers", j.customerId);
     const inv = await d.document(s, {
       kind: "AR_INVOICE", docType: "INVOICE", partyId: j.customerId, currencyCode: j.currencyCode, date: date(b.date || today()),
@@ -307,7 +313,7 @@ export async function iou(s, b, old) {
   return saved;
 }
 async function advanceAccount(s) {
-  return ((await s.all("accounts", { code: "1460" }))[0] || fail("Activate the Projects module to create the employee advance account (1460)")).id;
+  return ((await amap.find(s, "1460")) || fail("Activate the Projects module to create the employee advance account (1460)")).id;
 }
 export async function iouAction(s, id, action, b) {
   await requireEnabled(s);
@@ -478,7 +484,7 @@ export async function postTimesheets(s, b) {
   const rows = (await s.all("timesheets")).filter((t) => t.status === "APPROVED" && (!b.ids || b.ids.map(Number).includes(t.id)));
   if (!rows.length) fail("No approved timesheets to post", 409);
   const cats = await s.all("jobCostCategories");
-  const absorb = ((await s.all("accounts", { code: "6310" }))[0] || fail("Account 6310 is missing")).id;
+  const absorb = ((await amap.find(s, "6310")) || fail("Account 6310 is missing")).id;
   const when = date(b.date || today());
   const entries = [];
   for (const t of rows) {
@@ -499,7 +505,7 @@ export async function postTimesheets(s, b) {
 export async function allocation(s, b) {
   await requireEnabled(s);
   const when = date(b.date || today());
-  const credit = b.creditAccountId ? (await d.account(s, b.creditAccountId)).id : ((await s.all("accounts", { code: "6320" }))[0] || fail("Account 6320 is missing")).id;
+  const credit = b.creditAccountId ? (await d.account(s, b.creditAccountId)).id : ((await amap.find(s, "6320")) || fail("Account 6320 is missing")).id;
   const category = String(b.category || "OVERHEADS").toUpperCase();
   const cat = (await s.all("jobCostCategories")).find((c) => c.code === category) || fail("Unknown cost category");
   const totalIn = b.basis === "PERCENT" ? num(b.totalMinor, "Amount to allocate", 1) : null;

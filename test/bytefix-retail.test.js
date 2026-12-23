@@ -31,7 +31,7 @@ async function as(t, path, body, method = body ? "post" : "get", expected = 200)
 const rs = (n) => Math.round(n * 100);
 const out = {};
 test("ByteFix retail: locations, serials, POS, tax", async () => {
-  await as(host, "/tenants", { code: "bytefix", name: "ByteFix Computers", companyName: "ByteFix Computers (Pvt) Ltd", baseCurrency: "LKR", adminName: "Sahan Gunawardena", adminEmail: "sahan@bytefix.test", adminPassword: "Bfc-admin-2026-x", maxUsers: 10, maxCompanies: 1 });
+  await as(host, "/tenants", { setupMode: "STANDARD", code: "bytefix", name: "ByteFix Computers", companyName: "ByteFix Computers (Pvt) Ltd", baseCurrency: "LKR", adminName: "Sahan Gunawardena", adminEmail: "sahan@bytefix.test", adminPassword: "Bfc-admin-2026-x", maxUsers: 10, maxCompanies: 1 });
   const A = await login("sahan@bytefix.test", "Bfc-admin-2026-x", "bytefix");
   const C = 1;
   await as(A, "/erp/upgrade", { companyId: C });

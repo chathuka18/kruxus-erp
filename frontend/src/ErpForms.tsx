@@ -462,7 +462,6 @@ export function ControlSettings({ data, company, perform, isAdmin }: { data: Row
           <Field label="IOU settlement days"><input type="number" min="0" value={v.iouSettleDays} onChange={(e) => setV({ ...v, iouSettleDays: e.target.value })} /></Field>
           <Field label="Job categories"><input value={v.jobCategories} onChange={(e) => setV({ ...v, jobCategories: e.target.value })} /></Field>
         </div>}
-        {isAdmin && <p><a href="#access-guide">Team access guide</a></p>}
       </section>
       {error && <p role="alert" className="error">{error}</p>}
       {msg && <p role="status" className="notice">{msg}</p>}

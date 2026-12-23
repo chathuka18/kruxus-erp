@@ -50,7 +50,7 @@ try {
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByText(/Company settings updated/).waitFor({ timeout: 20000 });
   await call("/erp/upgrade", {});
-  const co = await call("/companies", { name: "ByteFix Retail (Pvt) Ltd", baseCurrency: "LKR" });
+  const co = await call("/companies", { setupMode: "STANDARD", name: "ByteFix Retail (Pvt) Ltd", baseCurrency: "LKR" });
   await call("/features", { enableProjects: true, enablePos: false });
   const callB = (path, body) => fetch(base + "/api/v1" + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ companyId: co.id, ...body }) }).then((r) => r.json());
   await callB("/features", { enableProjects: false, enablePos: true });

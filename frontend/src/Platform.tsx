@@ -26,11 +26,10 @@ export function TenantConsole() {
   }
   const status = async (code: string, s: string) => { try { await api(`/tenants/${code}/status`, { status: s }); reload(); } catch (x: any) { setE2(x.message); } };
   const [lic, setLic] = useState<Row | null>(null);
-  const FEATURE_KEYS: [string, string][] = [["enableInventory", "Inventory"], ["enableManufacturing", "Manufacturing"], ["enableDispatch", "Dispatch (GIN)"], ["enableBatches", "Lot / serial"], ["enableFixedAssets", "Fixed assets"], ["enableProjects", "Projects"], ["enablePos", "Point of sale"], ["enableService", "Service & repairs"], ["enableMultiCurrency", "Multi-currency"], ["enableBidding", "Bidding"], ["enableDeferrals", "Deferrals"], ["enableApprovalMaps", "Approval maps"], ["enableAutomation", "Automation"]];
+  const FEATURE_KEYS: [string, string][] = [["enableSales", "Sales & receivables"], ["enablePurchasing", "Purchasing & payables"], ["enableBanking", "Cash management & banking"], ["enableInventory", "Inventory"], ["enableManufacturing", "Manufacturing"], ["enableDispatch", "Dispatch (GIN)"], ["enableBatches", "Lot / serial"], ["enableFixedAssets", "Fixed assets"], ["enableProjects", "Projects"], ["enablePos", "Point of sale"], ["enableService", "Service & repairs"], ["enableMultiCurrency", "Multi-currency"], ["enableBidding", "Bidding"], ["enableDeferrals", "Deferrals"], ["enableApprovalMaps", "Approval maps"], ["enableAutomation", "Automation"]];
   const saveLic = async () => { setE2(""); try { await api(`/tenants/${lic!.code}/licence`, { licensedFeatures: lic!.all ? null : lic!.features, maxCompanies: Number(lic!.maxCompanies || 0), maxUsers: Number(lic!.maxUsers || 0), validUntil: lic!.validUntil || null, plan: lic!.plan }); setLic(null); reload(); } catch (x: any) { setE2(x.message); } };
   return (
     <div>
-      <p className="lead">Each tenant is a client organisation with its <strong>own database</strong>: its own users, companies, roles and data. Nothing is shared between tenants. Users sign in with the tenant code.</p>
       {err && <p className="error">{err}</p>}
       <div className="card"><table className="data-table record-lines"><thead><tr><th>Tenant code</th><th>Name</th><th>Database</th><th className="num">Companies</th><th className="num">Users</th><th>Status</th><th></th></tr></thead>
         <tbody>{(rows || []).map((t) => <tr key={t.code}><td><strong>{t.code}</strong></td><td>{t.name}</td><td><code>{t.dbName}</code></td><td className="num">{t.companies}</td><td className="num">{t.users}</td><td><span className={"status-pill " + (t.status === "ACTIVE" ? "ok" : "warn")}>{t.status}</span></td>
@@ -38,7 +37,6 @@ export function TenantConsole() {
             {!t.isMain && <small className="muted" style={{ display: "block" }}>{t.plan || "STANDARD"} · {Array.isArray(t.licensedFeatures) ? `${t.licensedFeatures.length} features` : "all features"} · {t.maxCompanies ? `${t.maxCompanies} co.` : "∞ co."} · {t.maxUsers ? `${t.maxUsers} users` : "∞ users"}{t.validUntil ? ` · until ${t.validUntil}` : ""}</small>}</td></tr>)}</tbody></table></div>
       {lic && (
         <div className="card editor"><h3>Licence for {lic.name} ({lic.code})</h3>
-          <p>What this client may use. Their administrators can switch features on and off only inside this licence.</p>
           <div className="editor-grid">
             <label>Plan<input value={lic.plan} onChange={(e) => setLic({ ...lic, plan: e.target.value })} /></label>
             <label>Max companies (0 = unlimited)<input type="number" min={0} value={lic.maxCompanies} onChange={(e) => setLic({ ...lic, maxCompanies: e.target.value })} /></label>
@@ -53,9 +51,10 @@ export function TenantConsole() {
       <form className="card editor" onSubmit={create}>
         <h3>New tenant</h3>
         <div className="editor-grid">
-          <label>Tenant code<input required pattern="[a-z][a-z0-9]{1,19}" value={f.code || ""} onChange={(e) => setF({ ...f, code: e.target.value.toLowerCase() })} placeholder="e.g. lakrasa" /></label>
-          <label>Client name<input required value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Lakrasa Foods" /></label>
+          <label>Tenant code<input required pattern="[a-z][a-z0-9]{1,19}" value={f.code || ""} onChange={(e) => setF({ ...f, code: e.target.value.toLowerCase() })} placeholder="e.g. acme" /></label>
+          <label>Client name<input required value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Client name" /></label>
           <label>First company<input value={f.companyName || ""} onChange={(e) => setF({ ...f, companyName: e.target.value })} placeholder="Same as client name" /></label>
+          <label>Start with<select value={f.setupMode || "CLEAN"} onChange={(e) => setF({ ...f, setupMode: e.target.value })}><option value="CLEAN">Clean company (nothing pre-made)</option><option value="STANDARD">Standard template</option></select></label>
           <label>Base currency<input maxLength={3} value={f.baseCurrency || ""} onChange={(e) => setF({ ...f, baseCurrency: e.target.value.toUpperCase() })} /></label>
           <label>Administrator name<input value={f.adminName || ""} onChange={(e) => setF({ ...f, adminName: e.target.value })} /></label>
           <label>Administrator email<input required type="email" value={f.adminEmail || ""} onChange={(e) => setF({ ...f, adminEmail: e.target.value })} /></label>
@@ -65,7 +64,6 @@ export function TenantConsole() {
           <label>Max users (0 = unlimited)<input type="number" min={0} value={f.maxUsers ?? 10} onChange={(e) => setF({ ...f, maxUsers: Number(e.target.value) })} /></label>
           <label>Licence valid until<input type="date" value={f.validUntil || ""} onChange={(e) => setF({ ...f, validUntil: e.target.value })} /></label>
         </div>
-        <p className="muted">All features are licensed at first. Use Licence on the tenant's row to restrict them.</p>
         {e2 && <p className="error" role="alert">{e2}</p>}{msg && <p className="notice" role="status">{msg}</p>}
         <button className="btn" disabled={busy}>{busy ? "Creating…" : "Create tenant"}</button>
       </form>
@@ -75,58 +73,98 @@ export function TenantConsole() {
 
 // ---------------------------------------------------------------- users & roles
 export function AccessCenter({ company, data, perform }: { company: Row; data: Row; perform: Perform }) {
-  const [tab, setTab] = useState<"users" | "roles">("users");
-  const [res, reload, err] = useLoad<Row>(`/access?${qs(company)}`, [data.roles?.length]);
-  const [edit, setEdit] = useState<Row | null>(null), [role, setRole] = useState<Row | null>(null), [e2, setE2] = useState("");
-  const roles = (res?.roles || []) as Row[];
+  // 2.3: access is role-centred: a company role carries the rights, and its members are the people
+  // who may use this company. Users are created once and added to roles company by company.
+  const [tab, setTab] = useState<"roles" | "users">("roles");
+  const [res, reload, err] = useLoad<Row>(`/access?${qs(company)}`, [company.id, data.roles?.length]);
+  const [edit, setEdit] = useState<Row | null>(null), [role, setRole] = useState<Row | null>(null), [e2, setE2] = useState(""), [find, setFind] = useState("");
+  const roles = (res?.roles || []) as Row[], users = (res?.users || []) as Row[];
+  const membersOf = (id: number) => users.filter((u) => (u.roleIds || []).includes(id)).map((u) => u.id);
   async function saveAccess(u: Row, access: boolean, roleIds: number[]) {
     setE2("");
     try { await perform(`/access/users/${u.id}`, { access, roleIds }); setEdit(null); reload(); } catch (x: any) { setE2(x.message); }
   }
   async function saveRole() {
     setE2("");
-    try { await perform(role!.id ? `/data/roles/${role!.id}` : "/data/roles", role!, role!.id ? "PATCH" : undefined); setRole(null); reload(); } catch (x: any) { setE2(x.message); }
+    try {
+      const body: Row = { ...role!, code: role!.code || String(role!.name || "").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) };
+      delete body.members;
+      const saved: Row = await perform(role!.id ? `/data/roles/${role!.id}` : "/data/roles", body, role!.id ? "PATCH" : undefined);
+      await perform(`/access/roles/${saved.id}/members`, { userIds: role!.members || [] });
+      setRole(null); reload();
+    } catch (x: any) { setE2(x.message); }
   }
   const rightsOf = (r: Row, m: string) => (r.permissions || []).find((p: Row) => p.moduleCode === m) || {};
+  const level = (p: Row) => (p.canDelete ? "Full" : p.canApprove ? "Approve" : p.canWrite ? "Edit" : p.canRead ? "View" : "");
   return (
-    <div>
-      <div className="tabs" role="tablist">{[["users", "Users & company access"], ["roles", "Roles & access rights"]].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={"tab " + (tab === k ? "active" : "")} onClick={() => setTab(k as any)}>{l}</button>)}</div>
+    <div className="access">
+      <div className="tabs" role="tablist">{[["roles", "Company roles"], ["users", "Users"]].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={"tab " + (tab === k ? "active" : "")} onClick={() => { setTab(k as any); setRole(null); }}>{l}</button>)}</div>
       {(err || e2) && <p className="error" role="alert">{err || e2}</p>}
-      {tab === "users" && (
-        <div className="card">
-          <p>Give each person access to <strong>{company.name}</strong> and one or more roles. Rights come from the roles; you never set rights per user. <a href="#users">Create a new user</a> first if they are not listed.</p>
-          <table className="data-table record-lines"><thead><tr><th>User</th><th>Email</th><th>Access to this company</th><th>Roles</th><th></th></tr></thead>
-            <tbody>{(res?.users || []).map((u: Row) => (
-              <tr key={u.id}><td><strong>{u.fullName}</strong>{u.systemAdmin && <span className="status-pill ok" style={{ marginLeft: 6 }}>System admin</span>}{!u.isActive && <span className="status-pill warn" style={{ marginLeft: 6 }}>Inactive</span>}</td><td>{u.email}</td><td>{u.access ? "Yes" : "No"}</td>
-                <td>{edit?.id === u.id ? (
-                  <div className="role-picker">{roles.filter((r) => r.isActive !== false).map((r) => <label key={r.id} className="check"><input type="checkbox" checked={edit.roleIds.includes(r.id)} onChange={(e) => setEdit({ ...edit, roleIds: e.target.checked ? [...edit.roleIds, r.id] : edit.roleIds.filter((x: number) => x !== r.id) })} /><span>{r.name}</span></label>)}</div>
-                ) : (u.roles.join(", ") || <span className="muted">{u.systemAdmin ? "All rights" : u.directModules.length ? `Direct rights (from 1.x): ${u.directModules.join(", ")}` : "No roles"}</span>)}</td>
-                <td>{edit?.id === u.id ? <><button className="btn" onClick={() => saveAccess(u, true, edit.roleIds)}>Save</button> <button className="btn secondary" onClick={() => setEdit(null)}>Cancel</button></> : !u.systemAdmin && <><button className="btn secondary" onClick={() => setEdit({ id: u.id, roleIds: u.roleIds })}>{u.access ? "Change roles" : "Give access"}</button>{u.access && <button className="btn secondary" onClick={() => saveAccess(u, false, [])}>Remove access</button>}</>}</td></tr>
-            ))}</tbody></table>
-        </div>
-      )}
       {tab === "roles" && !role && (
-        <div className="card">
-          <p>A role is a set of access rights. Predefined roles follow common ERP practice; copy one to make your own.</p>
-          {!roles.length && <button className="btn" onClick={() => perform("/access/seed-roles", {}).then(reload)}>Create the predefined roles</button>}
-          <div className="table-scroll"><table className="data-table record-lines matrix"><thead><tr><th>Role</th>{MODULE_LABELS.map(([m, l]) => <th key={m} title={l}>{l.split(" ")[0]}</th>)}<th></th></tr></thead>
-            <tbody>{roles.map((r) => <tr key={r.id}><td><strong>{r.name}</strong><br /><small className="muted">{r.description}</small></td>{MODULE_LABELS.map(([m]) => { const p = rightsOf(r, m); return <td key={m} className="matrix-cell">{p.canDelete ? "Full" : p.canApprove ? "Approve" : p.canWrite ? "Edit" : p.canRead ? "View" : "—"}</td>; })}
-              <td><button className="btn secondary" onClick={() => setRole(structuredClone(r))}>Edit</button> <button className="btn secondary" onClick={() => setRole({ ...structuredClone(r), id: undefined, isSystem: false, code: r.code + "_COPY", name: r.name + " (copy)" })}>Copy</button></td></tr>)}</tbody></table></div>
-          <button className="btn" onClick={() => setRole({ code: "", name: "", description: "", permissions: [] })}>New role</button>
-        </div>
+        <>
+          <div className="toolbar-row">
+            <button className="btn" onClick={() => setRole({ code: "", name: `${company.name} user`, description: "", permissions: [], members: [] })}>New role</button>
+            {!roles.some((r) => r.isSystem) && <button className="btn secondary" onClick={() => perform("/access/seed-roles", {}).then(reload)}>Add standard roles</button>}
+          </div>
+          {!roles.length && <div className="empty-state"><strong>No roles in {company.name}</strong><span>Create a role, choose its rights and add its members.</span></div>}
+          <div className="role-cards">
+            {roles.map((r) => {
+              const mem = membersOf(r.id), rights = MODULE_LABELS.map(([m, l]) => [l, level(rightsOf(r, m))]).filter(([, v]) => v);
+              return (
+                <article key={r.id} className={"role-card" + (r.isActive === false ? " inactive" : "")}>
+                  <header><h3>{r.name}</h3><span className="pill">{mem.length} {mem.length === 1 ? "member" : "members"}</span></header>
+                  {r.description && <p className="muted">{r.description}</p>}
+                  <div className="chips">{rights.length ? rights.slice(0, 8).map(([l, v]) => <span key={l} className="chip">{l} · {v}</span>) : <span className="muted">No rights yet</span>}{rights.length > 8 && <span className="chip">+{rights.length - 8}</span>}</div>
+                  <div className="avatars">{users.filter((u) => mem.includes(u.id)).slice(0, 6).map((u) => <span key={u.id} className="avatar" title={u.fullName}>{u.fullName.split(" ").map((x: string) => x[0]).join("").slice(0, 2).toUpperCase()}</span>)}</div>
+                  <footer>
+                    <button className="btn secondary" onClick={() => setRole({ ...structuredClone(r), members: mem })}>Open</button>
+                    <button className="btn link" onClick={() => setRole({ ...structuredClone(r), id: undefined, isSystem: false, code: "", name: r.name + " (copy)", members: [] })}>Copy</button>
+                  </footer>
+                </article>
+              );
+            })}
+          </div>
+        </>
       )}
       {tab === "roles" && role && (
-        <div className="card editor">
-          <h3>{role.id ? "Edit role" : "New role"}</h3>
+        <div className="card editor role-editor">
           <div className="editor-grid">
-            <label>Code<input value={role.code} disabled={role.isSystem} onChange={(e) => setRole({ ...role, code: e.target.value.toUpperCase() })} /></label>
-            <label>Name<input value={role.name} onChange={(e) => setRole({ ...role, name: e.target.value })} /></label>
+            <label>Role name<input value={role.name} onChange={(e) => setRole({ ...role, name: e.target.value })} autoFocus /></label>
             <label>Description<input value={role.description || ""} onChange={(e) => setRole({ ...role, description: e.target.value })} /></label>
+            <label>Code<input value={role.code} placeholder="From the name" disabled={role.isSystem} onChange={(e) => setRole({ ...role, code: e.target.value.toUpperCase() })} /></label>
           </div>
-          <table className="data-table record-lines"><thead><tr><th>Area</th>{RIGHTS.map(([k, l]) => <th key={k}>{l}</th>)}</tr></thead>
-            <tbody>{MODULE_LABELS.map(([m, l]) => { const p = rightsOf(role, m); const set = (k: string, v: boolean) => { const others = (role.permissions || []).filter((x: Row) => x.moduleCode !== m); const next = { ...p, moduleCode: m, [k]: v }; if (k !== "canRead" && v) next.canRead = true; if (k === "canRead" && !v) Object.assign(next, { canWrite: false, canApprove: false, canDelete: false }); setRole({ ...role, permissions: [...others, next] }); };
-              return <tr key={m}><td>{l}</td>{RIGHTS.map(([k]) => <td key={k}><input type="checkbox" aria-label={`${l} ${k}`} checked={!!p[k]} onChange={(e) => set(k, e.target.checked)} /></td>)}</tr>; })}</tbody></table>
-          <button className="btn" onClick={saveRole}>Save role</button> <button className="btn secondary" onClick={() => setRole(null)}>Cancel</button>
+          <div className="role-editor-cols">
+            <section>
+              <h3>Rights in {company.name}</h3>
+              <table className="data-table record-lines"><thead><tr><th>Area</th>{RIGHTS.map(([k, l]) => <th key={k}>{l}</th>)}</tr></thead>
+                <tbody>{MODULE_LABELS.map(([m, l]) => { const p = rightsOf(role, m); const set = (k: string, v: boolean) => { const others = (role.permissions || []).filter((x: Row) => x.moduleCode !== m); const next = { ...p, moduleCode: m, [k]: v }; if (k !== "canRead" && v) next.canRead = true; if (k === "canRead" && !v) Object.assign(next, { canWrite: false, canApprove: false, canDelete: false }); setRole({ ...role, permissions: [...others, next] }); };
+                  return <tr key={m}><td>{l}</td>{RIGHTS.map(([k]) => <td key={k}><input type="checkbox" aria-label={`${l} ${k}`} checked={!!p[k]} onChange={(e) => set(k, e.target.checked)} /></td>)}</tr>; })}</tbody></table>
+            </section>
+            <section>
+              <h3>Members</h3>
+              <input className="search-input" placeholder="Find a user" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Find a user" />
+              <div className="member-list">
+                {users.filter((u) => !u.systemAdmin && u.isActive).filter((u) => !find || `${u.fullName} ${u.email}`.toLowerCase().includes(find.toLowerCase())).map((u) => (
+                  <label key={u.id} className="member"><input type="checkbox" checked={(role.members || []).includes(u.id)} onChange={(e) => setRole({ ...role, members: e.target.checked ? [...(role.members || []), u.id] : (role.members || []).filter((x: number) => x !== u.id) })} /><span><strong>{u.fullName}</strong><small>{u.email}</small></span></label>
+                ))}
+                {!users.some((u) => !u.systemAdmin) && <span className="muted">No users yet. Create users under Users.</span>}
+              </div>
+            </section>
+          </div>
+          <div className="toolbar-row"><button className="btn" onClick={saveRole}>Save role</button><button className="btn secondary" onClick={() => setRole(null)}>Cancel</button></div>
+        </div>
+      )}
+      {tab === "users" && (
+        <div className="card">
+          <div className="toolbar-row"><a className="btn" href="#users">New user</a></div>
+          <table className="data-table record-lines"><thead><tr><th>User</th><th>Email</th><th>Roles in {company.name}</th><th></th></tr></thead>
+            <tbody>{users.map((u) => (
+              <tr key={u.id}><td><strong>{u.fullName}</strong>{u.systemAdmin && <span className="status-pill ok" style={{ marginLeft: 6 }}>System admin</span>}{!u.isActive && <span className="status-pill warn" style={{ marginLeft: 6 }}>Inactive</span>}</td><td>{u.email}</td>
+                <td>{edit?.id === u.id ? (
+                  <div className="role-picker">{roles.filter((r) => r.isActive !== false).map((r) => <label key={r.id} className="check"><input type="checkbox" checked={edit.roleIds.includes(r.id)} onChange={(e) => setEdit({ ...edit, roleIds: e.target.checked ? [...edit.roleIds, r.id] : edit.roleIds.filter((x: number) => x !== r.id) })} /><span>{r.name}</span></label>)}</div>
+                ) : (u.systemAdmin ? <span className="muted">All companies</span> : u.roles.join(", ") || <span className="muted">No access</span>)}</td>
+                <td>{edit?.id === u.id ? <><button className="btn" onClick={() => saveAccess(u, true, edit.roleIds)}>Save</button> <button className="btn secondary" onClick={() => setEdit(null)}>Cancel</button></> : !u.systemAdmin && <><button className="btn secondary" onClick={() => setEdit({ id: u.id, roleIds: u.roleIds })}>{u.access ? "Change roles" : "Give access"}</button>{u.access && <button className="btn link" onClick={() => saveAccess(u, false, [])}>Remove access</button>}</>}</td></tr>
+            ))}</tbody></table>
         </div>
       )}
     </div>
@@ -136,20 +174,40 @@ export function AccessCenter({ company, data, perform }: { company: Row; data: R
 // ---------------------------------------------------------------- features
 export function Features({ company, perform, isAdmin }: { company: Row; perform: Perform; isAdmin: boolean }) {
   const [res, reload, err] = useLoad<Row>(`/features?${qs(company)}`, [company.id]);
-  const [e2, setE2] = useState("");
-  const toggle = async (key: string, on: boolean) => { setE2(""); try { await perform("/features", { [key]: on }); reload(); } catch (x: any) { setE2(x.message); } };
+  const [e2, setE2] = useState(""), [msg, setMsg] = useState("");
+  const toggle = async (key: string, on: boolean) => {
+    setE2(""); setMsg("");
+    try { const r: Row = await perform("/features", { [key]: on }); if (r?.also?.length) setMsg("Also changed: " + r.also.join(" · ")); reload(); } catch (x: any) { setE2(x.message); }
+  };
+  const GROUPS: [string, string[]][] = [
+    ["Core business", ["enableSales", "enablePurchasing", "enableBanking", "enableInventory"]],
+    ["Operations", ["enableManufacturing", "enableDispatch", "enableBatches", "enablePos", "enableService", "enableProjects", "enableFixedAssets"]],
+    ["Finance & control", ["enableMultiCurrency", "enableDeferrals", "enableBidding", "enableApprovalMaps", "enableAutomation"]],
+  ];
+  const cat = new Map((res?.catalog || []).map((f: Row) => [f.key, f]));
+  const on = (res?.catalog || []).filter((f: Row) => res!.features[f.key]).length;
   return (
-    <div>
-      <p className="lead">Switch on only what {company.name} uses. Switched-off areas disappear from the menus for everyone and their screens are refused by the server.</p>
+    <div className="modules">
+      <div className="modules-head">
+        <div><p className="muted">{company.name} · general ledger is always on · {on} of {(res?.catalog || []).length} modules active</p></div>
+        {!isAdmin && <span className="pill">Read only — set by the system administrator</span>}
+      </div>
       {(err || e2) && <p className="error" role="alert">{err || e2}</p>}
-      <div className="feature-grid">{(res?.catalog || []).map((f: Row) => (
-        <label key={f.key} className={"card feature " + (res!.features[f.key] ? "on" : "") + (f.licensed ? "" : " unlicensed")}>
-          <input type="checkbox" disabled={!isAdmin || !f.licensed} checked={!!res!.features[f.key]} onChange={(e) => toggle(f.key, e.target.checked)} />
-          <span><strong>{f.label}</strong><small>{f.description}</small>{!f.licensed && <small className="error">Not in your licence: contact your service provider.</small>}</span>
-        </label>
-      ))}</div>
-      {res?.licence && (res.licence.maxUsers || res.licence.maxCompanies || res.licence.validUntil) ? <p className="muted">Licence: {res.licence.plan}{res.licence.maxCompanies ? ` · up to ${res.licence.maxCompanies} companies` : ""}{res.licence.maxUsers ? ` · up to ${res.licence.maxUsers} users` : ""}{res.licence.validUntil ? ` · valid until ${res.licence.validUntil}` : ""}</p> : null}
-      {!isAdmin && <p className="muted">Only a company administrator can change features.</p>}
+      {msg && <p className="notice">{msg}</p>}
+      {GROUPS.map(([g, keys]) => (
+        <section key={g} className="module-group">
+          <h3>{g}</h3>
+          <div className="module-grid">
+            {keys.map((k) => cat.get(k)).filter(Boolean).map((f: any) => (
+              <label key={f.key} className={"module-card" + (res!.features[f.key] ? " on" : "") + (f.licensed ? "" : " unlicensed")}>
+                <span className="module-text"><strong>{f.label}</strong><small>{f.description}</small>{!f.licensed && <small className="error">Not licensed</small>}</span>
+                <span className="switch"><input type="checkbox" role="switch" aria-label={f.label} disabled={!isAdmin || !f.licensed} checked={!!res!.features[f.key]} onChange={(e) => toggle(f.key, e.target.checked)} /><i /></span>
+              </label>
+            ))}
+          </div>
+        </section>
+      ))}
+      {res?.licence && (res.licence.maxUsers || res.licence.maxCompanies || res.licence.validUntil) ? <p className="muted">Licence {res.licence.plan}{res.licence.maxCompanies ? ` · ${res.licence.maxCompanies} companies` : ""}{res.licence.maxUsers ? ` · ${res.licence.maxUsers} users` : ""}{res.licence.validUntil ? ` · until ${res.licence.validUntil}` : ""}</p> : null}
     </div>
   );
 }
@@ -171,7 +229,6 @@ export function ApprovalMaps({ company, data, perform }: { company: Row; data: R
   const open = (x: Row) => setM({ ...structuredClone(x), steps: x.steps.map((s: Row) => ({ ...s, min: s.minAmountMinor == null ? "" : s.minAmountMinor / 100, max: s.maxAmountMinor == null ? "" : s.maxAmountMinor / 100 })) });
   if (!m) return (
     <div>
-      <p className="lead">An approval map says <strong>who must approve which documents</strong>. Steps run one after another (multistage). Several active maps for the same document type run side by side (parallel): all must approve. A step can apply only above an amount. The person who prepared a document can never approve it.</p>
       <div className="card"><table className="data-table record-lines"><thead><tr><th>Map</th><th>Document type</th><th>Steps</th><th>Status</th><th></th></tr></thead>
         <tbody>{maps.map((x) => <tr key={x.id}><td><strong>{x.code}</strong> {x.name}</td><td>{label(x.documentType)}</td><td>{x.steps.map((s: Row, i: number) => <div key={i}>{i + 1}. {s.name}: {s.roleId ? `role ${roles.find((r) => r.id === s.roleId)?.name || ""}` : ""}{s.approverIds?.length ? `${s.roleId ? " + " : ""}${s.approverIds.map((id: number) => userName(data, id)).join(", ")}` : ""} · {s.mode === "ALL" ? "all must approve" : "any one"}{s.minAmountMinor != null ? ` · from ${money(s.minAmountMinor, company.baseCurrency)}` : ""}{s.maxAmountMinor != null ? ` · up to ${money(s.maxAmountMinor, company.baseCurrency)}` : ""}</div>)}</td><td>{x.isActive === false ? "Inactive" : "Active"}</td><td><button className="btn secondary" onClick={() => open(x)}>Edit</button></td></tr>)}</tbody></table>
         {!maps.length && <p className="muted">No approval maps yet: documents post without approval.</p>}
@@ -304,7 +361,6 @@ export function Automation({ company, data, perform }: { company: Row; data: Row
   const toggle = (x: Row) => perform(`/data/automationSchedules/${x.id}`, { isActive: x.isActive === false }, "PATCH").catch((e) => setErr(e.message));
   return (
     <div>
-      <p className="lead">Schedules run by themselves (checked every 5 minutes on the server) and record every run. Use <em>Run now</em> to test.</p>
       {err && <p className="error" role="alert">{err}</p>}{msg && <p className="notice" role="status">{msg}</p>}
       <div className="card"><table className="data-table record-lines"><thead><tr><th>Schedule</th><th>When</th><th>Next run</th><th>Last run</th><th></th></tr></thead>
         <tbody>{list.map((x) => <tr key={x.id}><td><strong>{x.name}</strong>{x.isActive === false && <span className="status-pill warn"> Paused</span>}</td><td>{x.frequency === "MONTHLY" ? `Monthly, day ${x.dayOfMonth}` : x.frequency === "WEEKLY" ? `Weekly, ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][x.dayOfWeek]}` : "Daily"} at {String(x.hour).padStart(2, "0")}:00 UTC</td><td>{x.nextRunAt ? new Date(x.nextRunAt).toLocaleString() : ""}</td><td>{x.lastRunAt ? <>{x.lastStatus} · {x.lastMessage}</> : "—"}</td>

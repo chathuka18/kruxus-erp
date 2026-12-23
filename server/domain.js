@@ -3,6 +3,7 @@ import { fail } from "./db.js";
 import { rate, convert } from "./currency.js";
 import { track } from "./tracking.js";
 import * as bins from "./bins.js";
+import * as amap from "./accounts-map.js";
 import { nextNumber, SERIES } from "./numbering.js";
 import * as projects from "./projects.js";
 import {
@@ -200,6 +201,7 @@ export const TYPES = {
   binMoves: { module: "INVENTORY" },
   stockAdjustments: { module: "INVENTORY" },
   ssclAccruals: { module: "FINANCE" },
+  accountMappings: { module: "ACCOUNTING" },
   chequePrints: { module: "BANKING" },
   recurring: { module: "FINANCE" },
   deferrals: { module: "FINANCE" },
@@ -225,10 +227,9 @@ export const moduleFor = (kind, body = {}) =>
       ? "PURCHASES"
       : "SALES"
     : TYPES[kind]?.module;
+// 2.3: the account mapped for a posting role (General ledger › Account mapping).
 export async function standard(s, code) {
-  const a = (await s.all("accounts", { code }))[0];
-  if (!a) fail(`Configure account ${code}`);
-  return a.id;
+  return amap.id(s, code);
 }
 export async function faAccrual(s, id) {
   return (await s.all("assetCategories")).some((c) => c.accrualAccountId === Number(id));
@@ -608,7 +609,7 @@ export async function master(s, kind, b, old) {
     else row.defaultWarehouseId = null;
     if (!b.inventoryAccountId && !old) {
       const preferred = row.highValue ? "1250" : { RAW_MATERIAL: "1210", PACKING: "1220", FINISHED_GOOD: "1230" }[row.itemClass];
-      const found = preferred && (await s.all("accounts", { code: preferred }))[0];
+      const found = preferred && (await amap.find(s, preferred));
       if (found) row.inventoryAccountId = found.id;
     }
     if (
@@ -622,7 +623,15 @@ export async function master(s, kind, b, old) {
       ["cogsAccountId", "5000", "EXPENSE"],
       ["expenseAccountId", "6000", "EXPENSE"],
     ]) {
-      row[key] = Number(row[key] || (await standard(s, code)));
+      // 2.3: stock items need inventory, sales and cost of sales; services need sales and expense.
+      const needed = row.itemType === "STOCK" ? key !== "expenseAccountId" : ["salesAccountId", "expenseAccountId"].includes(key);
+      const value = Number(row[key] || 0) || (await amap.find(s, code))?.id || null;
+      if (!value) {
+        if (needed) fail(`Choose the ${key.replace("AccountId", "")} account for this item, or map a default under General ledger › Account mapping`);
+        row[key] = null;
+        continue;
+      }
+      row[key] = value;
       // A non-stock "fixed asset purchase" item may post to a fixed-asset accrual account.
       if (key === "expenseAccountId" && row.itemType === "SERVICE" && (await faAccrual(s, row[key]))) await account(s, row[key]);
       else await account(s, row[key], type);
@@ -1595,6 +1604,7 @@ export async function journalDraft(s, b) {
     ...(await s.all("accounts"))
       .filter((a) => ["1100", "1200", "2000"].includes(a.code))
       .map((a) => a.id),
+    ...(await Promise.all(["1100", "1200", "2000"].map((k) => amap.find(s, k)))).filter(Boolean).map((a) => a.id),
     ...(await s.all("customers")).map((p) => p.controlAccountId),
     ...(await s.all("suppliers")).map((p) => p.controlAccountId),
     ...(await s.all("items"))

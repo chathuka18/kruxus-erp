@@ -35,7 +35,7 @@ async function raw(t, path, body) {
   return request(app).post("/api/v1" + path).set("Authorization", "Bearer " + t).set("Idempotency-Key", randomUUID()).send(body);
 }
 test("2.2 bins, adjustment approvals, GRN by store keeper, VAT split, SSCL", async () => {
-  await as(host, "/tenants", { code: "bins22", name: "Bins test", companyName: "Bins Test (Pvt) Ltd", baseCurrency: "LKR", adminName: "Admin", adminEmail: "a@bins.test", adminPassword: "Bins-admin-2026-x" });
+  await as(host, "/tenants", { setupMode: "STANDARD", code: "bins22", name: "Bins test", companyName: "Bins Test (Pvt) Ltd", baseCurrency: "LKR", adminName: "Admin", adminEmail: "a@bins.test", adminPassword: "Bins-admin-2026-x" });
   const A = await login("a@bins.test", "Bins-admin-2026-x", "bins22");
   const C = 1;
   await as(A, "/erp/upgrade", { companyId: C });

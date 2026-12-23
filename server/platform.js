@@ -2,6 +2,7 @@
 // company access, feature switches, approval maps with delegation, in-app
 // notifications, automation schedules, opening-balance imports and the
 // implementation (go-live) checklist.
+import * as amap from "./accounts-map.js";
 import bcrypt from "bcryptjs";
 import { connect, systemDb, systemDbName, inTenant, currentTenant, indexes, Store, fail, transaction } from "./db.js";
 import { seedCompany } from "./setup.js";
@@ -28,7 +29,10 @@ export async function licence() {
   const t = await findTenant(currentTenant());
   return { plan: t.plan || "UNLIMITED", features: Array.isArray(t.licensedFeatures) ? t.licensedFeatures : null, maxCompanies: Number(t.maxCompanies || 0), maxUsers: Number(t.maxUsers || 0), validUntil: t.validUntil || null };
 }
-export const licensed = (lic, key) => !lic.features || lic.features.includes(key);
+// 2.3: Sales, Purchasing and Banking became switchable in 2.3; a licence written
+// before then (listing none of them) keeps them.
+const CORE_23 = ["enableSales", "enablePurchasing", "enableBanking"];
+export const licensed = (lic, key) => !lic.features || lic.features.includes(key) || (CORE_23.includes(key) && !lic.features.some((k) => CORE_23.includes(k)));
 export async function setLicence(code, b) {
   if (code === "main") fail("The main tenant has no licence limits");
   const keys = FEATURES.map(([k]) => k);
@@ -84,7 +88,7 @@ export async function createTenant(b, actor) {
   const tenant = { code, name, dbName: `${systemDbName()}_${code}`.slice(0, 60), status: "ACTIVE", contactEmail: email, plan: String(b.plan || "STANDARD"), licensedFeatures, maxCompanies: Number(b.maxCompanies || 0), maxUsers: Number(b.maxUsers || 0), validUntil: b.validUntil ? String(b.validUntil).slice(0, 10) : null, createdAt: new Date().toISOString(), createdBy: actor?.email || "system" };
   await sys.collection("tenants").insertOne({ ...tenant });
   try {
-    await inTenant(tenant, () => initialiseDatabase({ email, password, fullName: String(b.adminName || "Tenant administrator"), companyName, currency }));
+    await inTenant(tenant, () => initialiseDatabase({ email, password, fullName: String(b.adminName || "Tenant administrator"), companyName, currency, setupMode: b.setupMode === "STANDARD" ? "STANDARD" : "CLEAN" }));
   } catch (e) {
     await sys.collection("tenants").deleteOne({ code });
     throw e;
@@ -100,7 +104,7 @@ export async function setTenantStatus(code, status) {
   return r;
 }
 // A brand-new tenant database: indexes, first administrator and first company.
-export async function initialiseDatabase({ email, password, fullName, companyName, currency }) {
+export async function initialiseDatabase({ email, password, fullName, companyName, currency, setupMode = "CLEAN" }) {
   const { client, db } = await connect();
   await indexes(db);
   const session = client.startSession();
@@ -110,7 +114,7 @@ export async function initialiseDatabase({ email, password, fullName, companyNam
       await db.collection("users").insertOne({ id: 1, email, fullName, passwordHash: await bcrypt.hash(password, 12), role: "ADMIN", isActive: true, tokenVersion: 1, permissions: [], companyRoles: [] }, { session });
       await db.collection("globalCounters").insertOne({ _id: "users", value: 1 }, { session });
       await db.collection("globalCounters").insertOne({ _id: "companies", value: 1 }, { session });
-      await seedCompany(db, session, 1, 1, companyName, currency);
+      await seedCompany(db, session, 1, 1, companyName, currency, setupMode);
       return { initialized: true };
     });
   } finally {
@@ -242,6 +246,34 @@ export async function setAccess(s, userId, b) {
   await s.audit("USER_ACCESS_CHANGED", target.id, { access, roleIds });
   return { id: target.id, access, roleIds };
 }
+// 2.3: role-centred access. Members of a company role have access to that
+// company; removing someone from their last role there removes the access.
+export async function setRoleMembers(s, roleId, userIds) {
+  const role = await d.active(s, "roles", Number(roleId));
+  const want = new Set((userIds || []).map(Number).filter(Boolean));
+  const users = await s.db.collection("users").find({}, { session: s.session }).toArray();
+  const company = await s.db.collection("companies").findOne({ id: s.companyId }, { session: s.session });
+  const members = new Set(company.memberIds || []);
+  const changed = [];
+  for (const u of users) {
+    const mine = (u.companyRoles || []).find((x) => x.companyId === s.companyId);
+    const has = !!mine?.roleIds?.includes(role.id);
+    const should = want.has(u.id);
+    if (has === should) continue;
+    if (should && u.isActive === false) fail(`${u.fullName} is inactive`);
+    const roleIds = should ? [...new Set([...(mine?.roleIds || []), role.id])] : (mine?.roleIds || []).filter((x) => x !== role.id);
+    const others = (u.companyRoles || []).filter((x) => x.companyId !== s.companyId);
+    const keep = roleIds.length || u.role === "ADMIN" || (u.permissions || []).some((p) => p.companyId === s.companyId);
+    await s.db.collection("users").updateOne({ id: u.id }, { $set: { companyRoles: roleIds.length ? [...others, { companyId: s.companyId, roleIds }] : others } }, { session: s.session });
+    if (keep) members.add(u.id);
+    else members.delete(u.id);
+    changed.push({ userId: u.id, added: should });
+  }
+  for (const id of want) if (!users.some((u) => u.id === id)) fail(`User ${id} not found`, 404);
+  await s.db.collection("companies").updateOne({ id: s.companyId }, { $set: { memberIds: [...members] } }, { session: s.session });
+  await s.audit("ROLE_MEMBERS_CHANGED", role.id, { changed });
+  return { id: role.id, members: [...want] };
+}
 export async function accessMatrix(s) {
   const company = await s.db.collection("companies").findOne({ id: s.companyId });
   const users = await s.db.collection("users").find({}, { projection: { _id: 0, passwordHash: 0 } }).toArray();
@@ -261,7 +293,10 @@ export async function accessMatrix(s) {
 
 // ================================================================ features
 export const FEATURES = [
-  ["enableInventory", "Inventory & warehouses", "Stock items, stores, receipts, issues, counts.", "INVENTORY"],
+  ["enableSales", "Sales & receivables", "Customers, quotes, sales orders, invoices, credit notes, receipts.", "SALES"],
+  ["enablePurchasing", "Purchasing & payables", "Suppliers, requisitions, purchase orders, bills, debit notes, payments.", "PURCHASES"],
+  ["enableBanking", "Cash management & banking", "Bank and cash accounts, cheques, transfers, reconciliation.", "BANKING"],
+  ["enableInventory", "Inventory & warehouses", "Stock items, stores, bins, receipts, issues, counts.", "INVENTORY"],
   ["enableManufacturing", "Manufacturing", "Bills of material, production batches, yield and costing.", null],
   ["enableDispatch", "Goods issue notes (dispatch)", "Separate dispatch step after the sales invoice.", null],
   ["enableBatches", "Lot and serial tracking", "Lots and serial numbers on receipts, issues and counts.", null],
@@ -276,30 +311,60 @@ export const FEATURES = [
   ["enableAutomation", "Automation schedules", "Scheduled depreciation, recognition, recurring journals, reorder and alerts.", null],
 ];
 const DEFAULT_OFF = new Set(["enableManufacturing", "enableProjects", "enableMultiCurrency"]);
+// 2.3: an area needs the areas it posts through.
+export const DEPENDS = {
+  enablePos: ["enableSales", "enableInventory"],
+  enableDispatch: ["enableSales", "enableInventory"],
+  enableService: ["enableSales", "enableInventory"],
+  enableManufacturing: ["enableInventory"],
+  enableBatches: ["enableInventory"],
+  enableBidding: ["enablePurchasing"],
+};
+// A clean company starts with every area off: the top administrator chooses.
+const defaultOn = (company, k) => company?.setupMode === "CLEAN" ? false : !DEFAULT_OFF.has(k);
+async function companyOf(db, session, companyId) {
+  return db.collection("companies").findOne({ id: companyId }, session ? { session } : {});
+}
 export async function features(s) {
   const c = (await s.all("controlSettings"))[0] || {};
   const lic = await licence();
-  return Object.fromEntries(FEATURES.map(([k]) => [k, licensed(lic, k) && (c[k] ?? !DEFAULT_OFF.has(k))]));
+  const co = await companyOf(s.db, s.session, s.companyId);
+  return Object.fromEntries(FEATURES.map(([k]) => [k, licensed(lic, k) && (c[k] ?? defaultOn(co, k))]));
 }
 export async function disabledModules(db, companyId) {
   const c = (await db.collection("controlSettings").find({ companyId }).toArray())[0] || {};
   const lic = await licence();
+  const co = await companyOf(db, null, companyId);
   const off = new Set();
-  for (const [k, , , mod] of FEATURES) if (mod && (!licensed(lic, k) || (c[k] ?? !DEFAULT_OFF.has(k)) === false)) off.add(mod);
+  for (const [k, , , mod] of FEATURES) if (mod && (!licensed(lic, k) || (c[k] ?? defaultOn(co, k)) === false)) off.add(mod);
   return off;
 }
 export async function setFeatures(s, b) {
   const current = (await s.all("controlSettings"))[0];
   const lic = await licence();
+  const now = await features(s);
+  const label = Object.fromEntries(FEATURES.map(([k, l]) => [k, l]));
   const patch = {};
-  for (const [k, label] of FEATURES) if (typeof b[k] === "boolean") {
-    if (b[k] && !licensed(lic, k)) fail(`${label} is not in your licence. Contact your service provider.`, 403);
-    patch[k] = b[k];
-  }
+  for (const [k] of FEATURES) if (typeof b[k] === "boolean") patch[k] = b[k];
   if (!Object.keys(patch).length) fail("Nothing to change");
+  const also = [];
+  // switching an area on switches on what it needs; switching an area off switches off what needs it
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [k, needs] of Object.entries(DEPENDS)) {
+      const on = patch[k] ?? now[k];
+      if (on) for (const n of needs) if (!(patch[n] ?? now[n])) {
+        if (patch[n] === false) { patch[k] = false; also.push(`${label[k]} off (needs ${label[n]})`); }
+        else { patch[n] = true; also.push(`${label[n]} on (needed by ${label[k]})`); }
+        changed = true;
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(patch)) if (v && !licensed(lic, k)) fail(`${label[k]} is not in your licence. Contact your service provider.`, 403);
   const saved = current ? await s.set("controlSettings", current.id, patch) : await s.add("controlSettings", patch);
-  await s.audit("FEATURES_CHANGED", saved.id, patch);
-  return { id: saved.id, ...(await features(s)) };
+  await s.audit("FEATURES_CHANGED", saved.id, { ...patch, also });
+  return { id: saved.id, ...(await features(s)), also };
 }
 
 // ================================================================ approval maps
@@ -638,9 +703,9 @@ export async function runOne(companyId, sch, helpers, now = new Date()) {
 // and opening stock, all against the opening-balance clearing account 3900,
 // which must end at zero.
 async function clearing(s) {
-  const a = (await s.all("accounts", { code: "3900" }))[0];
+  const a = await amap.find(s, "3900");
   if (a) return a;
-  return s.add("accounts", { code: "3900", name: "Opening balance clearing", accountType: "EQUITY", normalBalance: "CREDIT", reportGroup: "EQUITY", isActive: true });
+  fail('Create an opening balance clearing account (equity) and map it as "Opening balance clearing" under General ledger › Account mapping');
 }
 export async function openingGl(s, rows, when) {
   date(when);
@@ -683,7 +748,7 @@ export async function checklist(s) {
   const users = await s.db.collection("users").find({ isActive: { $ne: false } }).toArray();
   const withRoles = users.filter((u) => (u.companyRoles || []).some((x) => x.companyId === s.companyId && x.roleIds?.length)).length;
   const opening = (await s.all("journals", { sourceType: "OPENING_BALANCE" })).length;
-  const clear = (await s.all("accounts", { code: "3900" }))[0];
+  const clear = await amap.find(s, "3900");
   const clearBal = clear ? (await s.all("journals")).flatMap((j) => j.lines).filter((l) => l.accountId === clear.id).reduce((n, l) => n + (l.debitMinor || 0) - (l.creditMinor || 0), 0) : 0;
   const month = todayIso().slice(0, 7);
   const periods = await s.all("periods");

@@ -3,6 +3,7 @@
 //
 // Everything here sits on the same store, journal and numbering services as the
 // rest of the system, so each document still posts its own GL entry.
+import * as amap from "./accounts-map.js";
 import { fail } from "./db.js";
 import * as d from "./domain.js";
 import { nextNumber } from "./numbering.js";
@@ -951,7 +952,7 @@ async function importOpening(s, b, spec) {
         const r = await platform.openingGl(s, ok.map((x) => ({ ...x, account: x.account })), [...dates][0]);
         summary = `Journal posted; ${r.clearingMinor ? (Math.abs(r.clearingMinor) / 100).toFixed(2) + " left in 3900 for open items and stock" : "balanced"}`;
       } else if (spec.opening === "STOCK") {
-        const clear = (await s.all("accounts", { code: "3900" }))[0] || (await s.add("accounts", { code: "3900", name: "Opening balance clearing", accountType: "EQUITY", normalBalance: "CREDIT", reportGroup: "EQUITY", isActive: true }));
+        const clear = (await amap.find(s, "3900")) || fail('Map the "Opening balance clearing" account under General ledger › Account mapping');
         for (const r of ok) await d.inventoryAdjustment(s, { itemId: r.item.id, warehouseId: r.warehouse.id, date: r.date, quantity: String(r.quantity), valueMinor: r.valueMinor, offsetAccountId: clear.id, reason: "Opening stock", opening: true });
       } else for (const r of ok) await platform.openingItem(s, spec.opening, r);
     } catch (e) {

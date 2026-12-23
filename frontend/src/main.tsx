@@ -19,6 +19,7 @@ import { SearchBox } from "./SearchBox";
 import { workspaces } from "./WorkspaceNav";
 import { printCheque } from "./Cheque";
 import { BinStock } from "./Bins";
+import { AccountMapping, CompanyBranding, applyBrand } from "./Setup";
 import { TenantConsole, AccessCenter, Features, ApprovalMaps, MyApprovals, ApprovalPanel, approvalEntity, NotificationBell, Automation, Checklist, Cockpit } from "./Platform";
 import { DataImport, DepreciationRun, ConvertPurchases, FaReports, WriteOff, Ageing, BalanceByGl, RunRecognition } from "./Structure";
 import { JobForm, BudgetForm, IouForm, TimesheetForm, IssueForm, AllocationForm, JobScreen, IouScreen, ProjectRecord, ProjectDashboard, ProjectReports, AccessGuide } from "./Projects";
@@ -80,6 +81,8 @@ function parseCsv(input: string): string[][] {
 }
 const optionText = (v: string) =>
   !v ? "—" : !v.includes("_") && v.length <= 4 ? v : v.split("_").map((w) => w.charAt(0) + w.slice(1).toLowerCase()).join(" ");
+// 2.3: record types whose new-record form takes attachments straight away.
+const ATTACHABLE = new Set(["documents", "orders", "credits", "settlements", "advances", "expenses", "cashTransactions", "requisitions", "fulfillments", "journals", "assets", "jobs", "customers", "suppliers", "items", "stockAdjustments"]);
 function Form({
   kind,
   data,
@@ -193,6 +196,7 @@ function Form({
   );
   const [allocations, setAllocations] = useState<Row>({}),
     [roleIds, setRoleIds] = useState<number[]>([]),
+    [files, setFiles] = useState<File[]>([]),
     [permissions, setPermissions] = useState<Row[]>(
       () => initial?.permissions || [],
     ),
@@ -422,6 +426,10 @@ function Form({
         delete b.csv;
       }
       if (kind === "users") { b.permissions = []; b.roleIds = roleIds; }
+      if (files.length) {
+        if (files.some((f) => f.size > 8 * 1024 * 1024)) throw Error("Each attachment must be 8 MB or smaller");
+        b.__files = files;
+      }
       await onSave(b);
     } catch (e: any) {
       setError(e.message);
@@ -911,7 +919,6 @@ function Form({
         {kind === "users" && (
           <>
             <h3>Access to this company</h3>
-            <p className="muted">Tick the roles this person gets in the company that is open now. Leave all unticked to create the user without access; give access later (also to other companies) under Administration › Users &amp; company access.</p>
             <div className="role-picker">
               {(data.roles || []).filter((r: Row) => r.isActive !== false).map((r: Row) => (
                 <label key={r.id} className="check">
@@ -929,7 +936,22 @@ function Form({
           {error}
         </p>
       )}
-      {bankReferenceGenerated&&<p>Bank Reference is assigned by the system on save. Copy it from the posted payment to your bank portal.</p>}
+      {bankReferenceGenerated&&<p className="muted">Bank reference: assigned on save</p>}
+      {!initial && views[kind]?.resource && ATTACHABLE.has(views[kind].resource) && (
+        <div className="attach-drop">
+          <label className="attach-label">
+            <span>Attachments</span>
+            <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv,.docx,.doc,.txt" onChange={(e) => setFiles([...files, ...Array.from(e.target.files || [])])} />
+          </label>
+          {files.length > 0 && (
+            <ul className="attach-list">
+              {files.map((f, i) => (
+                <li key={i}><span>{f.name}</span><small>{Math.ceil(f.size / 1024)} KB</small><button type="button" className="link" onClick={() => setFiles(files.filter((_, j) => j !== i))}>Remove</button></li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <button className="btn" disabled={busy||missingReference}>
         {busy
           ? "Saving…"
@@ -971,6 +993,7 @@ function App() {
   const [seqModes, setSeqModes] = useState<Row>({});
   const [submittedSearch,setSubmittedSearch]=useState(""),[searchType,setSearchType]=useState(""),[searchError,setSearchError]=useState(""),[searchBusy,setSearchBusy]=useState(false);
   const company = companies.find((c) => c.id === companyId) || companies[0];
+  useEffect(() => { if (view !== "company-branding") applyBrand(company?.branding); }, [company?.id, JSON.stringify(company?.branding || {}), view]);
   const can = (module: string, action = "canRead") =>
     module === "__ANY__" ||
     user?.role === "ADMIN" ||
@@ -1121,7 +1144,13 @@ function App() {
     }
     if (vdef) {
       const real = vdef.resource;
+      const files: File[] = b.__files || [];
+      delete b.__files;
       const saved = await perform("/data/" + real + (panel?.record?.id ? "/" + b.id : ""), { ...(vdef.defaults || {}), ...b }, panel?.record?.id ? "PATCH" : "POST");
+      for (const f of files) {
+        const dataBase64 = await new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
+        await api("/attachments", { companyId: company!.id, entityKind: real, entityId: saved.id, fileName: f.name, mimeType: f.type || "application/octet-stream", note: "", dataBase64 });
+      }
       setPanel(null);
       if (saved?.id) setDetail({ ...saved, __kind: real });
       return;
@@ -1358,7 +1387,7 @@ function App() {
   const moduleFor = (kind: string, r?: Row): string => {
     if (views[kind] && views[kind].resource !== kind) return moduleFor(views[kind].resource, r || { kind: views[kind].defaults?.kind });
     if (kind.startsWith("ws-")) return "__ANY__";
-    const extra: Record<string, string> = { chequeLayouts: "BANKING", chequePrints: "BANKING", tenants: "CONTROLS", "users-access": "CONTROLS", roles: "CONTROLS", features: "CONTROLS", approvalMaps: "CONTROLS", automationSchedules: "CONTROLS", implementation: "CONTROLS", customerClasses: "SALES", vendorClasses: "PURCHASES", paymentMethods: "BANKING", entryTypes: "BANKING", reasonCodes: "INVENTORY", itemClasses: "INVENTORY", deferralCodes: "FINANCE", cashTransactions: "BANKING", fundTransfers: "BANKING", arWriteOffs: "SALES", faTransactions: "ASSETS", faDepreciationRuns: "ASSETS", "fa-depreciation": "ASSETS", "fa-convert": "ASSETS", "fa-reports": "ASSETS", "ar-write-off": "SALES", "ar-ageing": "SALES", "ap-ageing": "PURCHASES", "ar-balance-gl": "SALES", "ap-balance-gl": "PURCHASES", "run-recognition": "FINANCE", "data-import": "CONTROLS", productionBatches: "INVENTORY", unitsOfMeasure: "INVENTORY", "stock-dashboard": "INVENTORY", dispatches: "INVENTORY", priceLists: "SALES", currencies: "FINANCE", statements: "REPORTS", "erp-reports": "REPORTS", "month-end": "REPORTS", "control-settings": "CONTROLS", sequences: "CONTROLS", "bank-rec": "BANKING", boms: "INVENTORY", "project-dashboard": "PROJECTS", "project-reports": "PROJECTS", jobs: "PROJECTS", jobBudgets: "PROJECTS", ious: "PROJECTS", timesheets: "PROJECTS", jobIssues: "PROJECTS", jobAllocations: "PROJECTS", resources: "PROJECTS", jobCostCategories: "PROJECTS", "access-guide": "CONTROLS", applications: String(r?.kind || "").startsWith("AP") ? "PURCHASES" : "SALES" };
+    const extra: Record<string, string> = { "account-mapping": "ACCOUNTING", "company-branding": "CONTROLS", chequeLayouts: "BANKING", chequePrints: "BANKING", tenants: "CONTROLS", "users-access": "CONTROLS", roles: "CONTROLS", features: "CONTROLS", approvalMaps: "CONTROLS", automationSchedules: "CONTROLS", implementation: "CONTROLS", customerClasses: "SALES", vendorClasses: "PURCHASES", paymentMethods: "BANKING", entryTypes: "BANKING", reasonCodes: "INVENTORY", itemClasses: "INVENTORY", deferralCodes: "FINANCE", cashTransactions: "BANKING", fundTransfers: "BANKING", arWriteOffs: "SALES", faTransactions: "ASSETS", faDepreciationRuns: "ASSETS", "fa-depreciation": "ASSETS", "fa-convert": "ASSETS", "fa-reports": "ASSETS", "ar-write-off": "SALES", "ar-ageing": "SALES", "ap-ageing": "PURCHASES", "ar-balance-gl": "SALES", "ap-balance-gl": "PURCHASES", "run-recognition": "FINANCE", "data-import": "CONTROLS", productionBatches: "INVENTORY", unitsOfMeasure: "INVENTORY", "stock-dashboard": "INVENTORY", dispatches: "INVENTORY", priceLists: "SALES", currencies: "FINANCE", statements: "REPORTS", "erp-reports": "REPORTS", "month-end": "REPORTS", "control-settings": "CONTROLS", sequences: "CONTROLS", "bank-rec": "BANKING", boms: "INVENTORY", "project-dashboard": "PROJECTS", "project-reports": "PROJECTS", jobs: "PROJECTS", jobBudgets: "PROJECTS", ious: "PROJECTS", timesheets: "PROJECTS", jobIssues: "PROJECTS", jobAllocations: "PROJECTS", resources: "PROJECTS", jobCostCategories: "PROJECTS", "access-guide": "CONTROLS", applications: String(r?.kind || "").startsWith("AP") ? "PURCHASES" : "SALES" };
     if (extra[kind]) return extra[kind];
     return legacyModule(kind, r);
   };
@@ -1800,6 +1829,15 @@ function App() {
     if (["approvalMaps"].includes(id)) return off("enableApprovalMaps");
     if (["automationSchedules"].includes(id)) return off("enableAutomation");
     if (["ws-inventory", "stocks", "stockMoves", "stockTags", "stockCounts", "adjustment", "transfer", "value-adjustment", "stock-dashboard", "bins", "bin-move", "bin-stock", "binMoves", "stockAdjustments"].includes(id)) return off("enableInventory");
+    // 2.3: core areas switch off by the module behind the screen.
+    if (["ws-sales", "ws-receivables"].includes(id)) return off("enableSales");
+    if (["ws-purchasing", "ws-payables"].includes(id)) return off("enablePurchasing");
+    if (id === "ws-banking") return off("enableBanking");
+    const m = id.startsWith("ws-") || id.includes("?") ? "" : moduleFor(id);
+    if (m === "SALES") return off("enableSales");
+    if (m === "PURCHASES") return off("enablePurchasing");
+    if (m === "BANKING") return off("enableBanking");
+    if (m === "INVENTORY") return off("enableInventory");
     return false;
   };
   // 2.2.2: reports need read rights on their own area, as on the server.
@@ -1822,7 +1860,7 @@ function App() {
           <p>Sign in to your business workspace</p>
           <label>
             Tenant code <small className="muted">(blank for the main tenant)</small>
-            <input name="tenant" defaultValue={localStorage.getItem("kruxus_tenant") || ""} autoComplete="organization" placeholder="e.g. lakrasa" />
+            <input name="tenant" defaultValue={localStorage.getItem("kruxus_tenant") || ""} autoComplete="organization" placeholder="Tenant code" />
           </label>
           <label>
             Email
@@ -1854,13 +1892,13 @@ function App() {
     <div className="app-shell">
       <aside className={"sidebar " + (menu ? "open" : "")}>
         <div className="brand">
-          <span className="brand-mark">K</span>
+          {company?.branding?.logo ? <img className="brand-logo" src={company.branding.logo} alt="" /> : <span className="brand-mark">{(company?.name || "K").split(/\s+/).map((x: string) => x[0]).join("").slice(0, 2).toUpperCase()}</span>}
           <div>
-            KRUXUS<small>BUSINESS WORKSPACE</small>
+            {company?.name || "KRUXUS"}<small>KRUXUS ERP</small>
           </div>
         </div>
         <WorkspaceNav view={view} scope={`kruxus:${user.id}:${company?.id}`} allowed={allowed}/>
-        <div className="sidebar-foot">KRUXUS 2.2.2{refreshing ? " · refreshing…" : ""}</div>
+        <div className="sidebar-foot">KRUXUS 2.3.0{refreshing ? " · refreshing…" : ""}</div>
       </aside>
       <main>
         <header className="topbar">
@@ -1887,7 +1925,7 @@ function App() {
           </select>
           {company && <SearchBox company={company} value={search} onChange={setSearch} allowed={allowed} onSubmit={(q) => runSearch(undefined, false, true, q)} onOpen={(r) => { setPanel(null); setDetail(r); }} />}
           <BusinessClock/>
-          <details className="header-help"><summary aria-label="Help" title="Help"><UiIcon name="help"/></summary><div><strong>KRUXUS workspace help</strong><p>Select a workspace on the left to open its screens. Star screens for Favorites. Search the header for records across your company.</p><span>Type in the search box at the top to find any record, screen or report.</span></div></details>
+          
           <NotificationBell company={company!} onGo={(v) => navigate(v)} />
           <div className="header-user"><UiIcon name="user"/><span>{user.fullName}<small>{user.role==='ADMIN'?'System administrator':'Business user'}{user.tenant && user.tenant !== 'main' ? ` · ${user.tenant}` : ''}</small></span></div>
           <button
@@ -2020,16 +2058,18 @@ function App() {
                 <BinStock company={company!} data={data} onMove={can("INVENTORY", "canWrite") ? () => navigate("bin-move") : undefined} />
               ) : view === "users-access" || view === "roles" ? (
                 <AccessCenter company={company!} data={data} perform={perform} />
+              ) : view === "account-mapping" ? (
+                <AccountMapping company={company!} data={data} perform={perform} canEdit={can("ACCOUNTING", "canApprove")} />
+              ) : view === "company-branding" ? (
+                <CompanyBranding company={company!} perform={perform} canEdit={user.role === "ADMIN" || can("CONTROLS", "canApprove")} onSaved={async () => setCompanies(await api("/companies"))} />
               ) : view === "features" ? (
-                <Features company={company!} perform={perform} isAdmin={user.role === "ADMIN" || can("CONTROLS", "canApprove")} />
+                <Features company={company!} perform={perform} isAdmin={user.role === "ADMIN"} />
               ) : view === "approvalMaps" ? (
                 <ApprovalMaps company={company!} data={data} perform={perform} />
               ) : view === "my-approvals" ? (
                 <MyApprovals company={company!} data={data} perform={perform} user={user} onOpen={(table, id) => { const r = (data[table] || []).find((x: Row) => x.id === id); if (r) setDetail({ ...r, __kind: table }); }} />
               ) : view === "automationSchedules" ? (
                 <Automation company={company!} data={data} perform={perform} />
-              ) : view === "implementation" ? (
-                <Checklist company={company!} />
               ) : view === "data-import" ? (
                 <DataImport company={company!} onDone={() => load(true)} />
               ) : view === "fa-depreciation" ? (
@@ -2062,8 +2102,6 @@ function App() {
                 <ProjectDashboard company={company!} refresh={loadedAt} isFinance={can("PROJECTS", "canApprove")} onOpenJob={(id) => setDetail({ ...((data.jobs || []).find((j: Row) => j.id === id) || { id }), __kind: "jobs" })} />
               ) : view === "project-reports" ? (
                 <ProjectReports company={company!} selected={routeQuery.get("r") || undefined} />
-              ) : view === "access-guide" ? (
-                <AccessGuide data={data} company={company!} perform={perform} isAdmin={user.role === "ADMIN"} />
               ) : view === "control-settings" ? (
                 <ControlSettings data={data} company={company!} perform={perform} isAdmin={user.role === "ADMIN"} />
               ) : view === "dashboard" ? (
@@ -2076,7 +2114,6 @@ function App() {
                   ) : (
                     <div className="card">
                       <h2>Welcome, {user.fullName}</h2>
-                      <p>Your roles in {company?.name} give you these areas. Choose one from the menu; financial figures are shown to finance roles only.</p>
                       <div className="quick-links">
                         {[["pos", "Point of sale"], ["bin-stock", "Where is it?"], ["grn", "Goods receipts"], ["purchase-orders", "Purchase orders"], ["stocks", "Stock on hand"], ["ar-invoices", "Customer invoices"], ["project-dashboard", "Projects"], ["my-approvals", "My approvals"]]
                           .filter(([id]) => allowed(id))
@@ -2279,21 +2316,6 @@ function App() {
                 </>
               ) : (
                 <>
-                  {["adjustment", "transfer", "pos", "bin-move", "sscl-accrual"].includes(view) && (
-                    <div className="card">
-                      <p>
-                        {view === "pos"
-                          ? "Cash checkout creates and posts an invoice and its allocated receipt together. Choose the cash or card-clearing GL account."
-                          : view === "transfer"
-                            ? "Transfers preserve total stock value and do not create a profit or loss. Name the bins when the warehouses use bins."
-                            : view === "bin-move"
-                              ? "Moves stock between bins of one warehouse (put-away, refilling the display, sending a unit to inspection). No value or GL change; every move is logged in the Bin movement log."
-                              : view === "sscl-accrual"
-                                ? "Posts Dr 6720 SSCL levy / Cr 2360 SSCL payable on the month's turnover (standard, zero-rated and exempt sales net of credit notes), once per month. The VAT return summary shows the same base."
-                            : "Enter opening stock once. Issues use stored FIFO/WAC costs; receipts require their actual total cost."}
-                      </p>
-                    </div>
-                  )}
                   {!["pos", "transfer", "bin-move", "sscl-accrual"].includes(view) && (
                     <Table
                       key={`${view}-${company?.id}`}

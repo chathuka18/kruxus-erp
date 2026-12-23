@@ -1,3 +1,4 @@
+import * as amap from "./accounts-map.js";
 import * as bankRecon from './bank-recon.js';
 import {renderBankReport} from './bank-report.js';
 import * as bankReference from './bank-reference.js';
@@ -276,6 +277,8 @@ app.get(
         phone: c.phone,
         taxNumber: c.taxNumber,
         schemaVersion: c.schemaVersion || 15,
+        setupMode: c.setupMode || "STANDARD",
+        branding: c.branding || null,
         myRoleCount: req.user.role === "ADMIN" ? 99 : ((req.user.companyRoles || []).find((x) => x.companyId === c.id)?.roleIds || []).length + (req.user.permissions || []).filter((p) => p.companyId === c.id).length,
       })),
     );
@@ -298,6 +301,8 @@ app.post(
         currency = text(req.body.baseCurrency, "Currency", 3);
       if (!/^[A-Z]{3}$/.test(currency))
         fail("Use a three-letter currency code");
+      // 2.3: companies start CLEAN (nothing pre-made) unless the standard template is chosen.
+      const setupMode = req.body.setupMode === "STANDARD" ? "STANDARD" : "CLEAN";
       await seedCompany(
         s.db,
         s.session,
@@ -305,14 +310,15 @@ app.post(
         req.user.id,
         name,
         currency,
+        setupMode,
       );
-      // 2.2.1: a new company gets its roles and standard set-up at once, so
-      // access can be given before anyone opens the company.
       const ns = new Store(s.db, s.session, counter.value, req.user.id);
-      await platform.seedRoles(ns);
-      await cheques.seedLayout(ns);
+      if (setupMode === "STANDARD") {
+        await platform.seedRoles(ns);
+        await cheques.seedLayout(ns);
+      }
       await erp.upgrade(ns);
-      return { id: counter.value, name, baseCurrency: currency };
+      return { id: counter.value, name, baseCurrency: currency, setupMode };
     }),
   ),
 );
@@ -350,6 +356,34 @@ app.patch(
     }),
   ),
 );
+// 2.3: company branding — colours and logo used by the whole interface for this company.
+const HEX = /^#[0-9a-fA-F]{6}$/;
+app.post("/api/v1/companies/:id/branding", wrap(async (req, res) => mutate(req, res, async (s) => {
+  if (Number(req.params.id) !== s.companyId) fail("Open the company first", 409);
+  companyAdmin(req, s.companyId);
+  const b = req.body || {};
+  const branding = {};
+  for (const k of ["primary", "accent", "sidebar", "topbar"]) {
+    if (b[k] == null || b[k] === "") continue;
+    if (!HEX.test(String(b[k]))) fail(`${k} must be a colour like #1F6FEB`);
+    branding[k] = String(b[k]).toUpperCase();
+  }
+  branding.mode = b.mode === "dark" ? "dark" : "light";
+  branding.density = b.density === "compact" ? "compact" : "comfortable";
+  if (b.logo) {
+    const logo = String(b.logo);
+    if (!/^data:image\/(png|jpeg|svg\+xml|webp);base64,/.test(logo)) fail("Logo must be a PNG, JPG, SVG or WEBP image");
+    if (logo.length > 300000) fail("Logo must be smaller than about 200 KB");
+    branding.logo = logo;
+  } else if (b.logo === null) branding.logo = null;
+  else {
+    const c = await s.db.collection("companies").findOne({ id: s.companyId }, { session: s.session });
+    branding.logo = c?.branding?.logo || null;
+  }
+  await s.db.collection("companies").updateOne({ id: s.companyId }, { $set: { branding } }, { session: s.session });
+  await s.audit("COMPANY_BRANDING", s.companyId, { ...branding, logo: branding.logo ? "set" : null });
+  return { id: s.companyId, branding };
+})));
 app.get(
   "/api/v1/users",
   wrap(async (req, res) => {
@@ -427,6 +461,7 @@ const STRUCT_SAVE = {
   stockAdjustments: (s, b, old) => adjustments.save(s, b, old),
   binStocks: () => fail("Bin stock changes only through stock movements and bin moves", 409),
   binMoves: () => fail("Use Inventory › Bin move", 409),
+  accountMappings: () => fail("Use General ledger › Account mapping", 409),
   assets: (s, b, old) => structure.saveAsset(s, b, old),
   cashTransactions: (s, b, old) => structure.saveCashTransaction(s, b, old),
   fundTransfers: (s, b, old) => (old ? fail("Fund transfers are posted; reverse with a new transfer", 409) : structure.saveFundTransfer(s, b)),
@@ -933,8 +968,8 @@ app.post(
         const row = ((await analytics.erpDataset(s, "vatSummary", { from: `${m}-01`, to: end, ssclRateBasisPoints: bp })) || []).find((r) => r.month === m);
         const amount = row?.ssclMinor || 0;
         if (amount <= 0) fail(`No turnover in ${m}; nothing to accrue`);
-        const exp = (await s.all("accounts", { code: "6720" }))[0], pay = (await s.all("accounts", { code: "2360" }))[0];
-        if (!exp || !pay) fail("Accounts 6720 SSCL levy and 2360 SSCL payable are missing; sign out and in to run the 2.2 upgrade");
+        const exp = await amap.find(s, "6720"), pay = await amap.find(s, "2360");
+        if (!exp || !pay) fail("Map the SSCL levy expense and SSCL payable accounts under General ledger › Account mapping");
         const j = await domain.journal(s, b.date || end, `SSCL ${m}: ${bp / 100}% of turnover ${(row.turnoverMinor / 100).toFixed(2)}`, [{ accountId: Number(b.expenseAccountId || exp.id), debitMinor: amount }, { accountId: Number(b.payableAccountId || pay.id), creditMinor: amount }], "SSCL_ACCRUAL", null);
         await s.audit("SSCL_ACCRUED", j.id, { month: m, amount });
         return s.add("ssclAccruals", { month: m, rateBasisPoints: bp, turnoverMinor: row.turnoverMinor, amountMinor: amount, journalId: j.id, date: b.date || end, status: "POSTED" });
@@ -1054,7 +1089,7 @@ app.post("/api/v1/projects/access/:userId", wrap(async (req, res) => mutate(req,
   await s.audit("ACCESS_TEMPLATE_APPLIED", target.id, { template: req.body.template, mode, modules: incoming.map((p) => p.moduleCode) });
   return { id: target.id, permissions: mine, template: req.body.template };
 })));
-app.post("/api/v1/erp/upgrade", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Administrator required", 403); await platform.seedRoles(s); await cheques.seedLayout(s); return erp.upgrade(s); })));
+app.post("/api/v1/erp/upgrade", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Administrator required", 403); const co = await s.collection("companies").findOne({ id: s.companyId }, { session: s.session }); if (co?.setupMode !== "CLEAN") { await platform.seedRoles(s); await cheques.seedLayout(s); } return erp.upgrade(s); })));
 app.post("/api/v1/erp/settings", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "CONTROLS", "WRITE"); return erp.saveSettings(s, req.body); })));
 app.delete("/api/v1/data/:kind/:id", wrap(async (req, res) => mutate(req, res, async (s) => {
   const kind = req.params.kind;
@@ -1133,9 +1168,11 @@ app.post("/api/v1/tenants", wrap(async (req, res) => { hostAdmin(req); res.json(
 app.post("/api/v1/tenants/:code/status", wrap(async (req, res) => { hostAdmin(req); res.json(await platform.setTenantStatus(String(req.params.code), String(req.body.status))); }));
 app.get("/api/v1/access", wrap(async (req, res) => { const s = await readStore(req); companyAdmin(req, s.companyId); res.json({ users: await platform.accessMatrix(s), roles: await s.all("roles") }); }));
 app.post("/api/v1/access/seed-roles", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return { id: 0, added: (await platform.seedRoles(s)).length }; })));
+app.post("/api/v1/access/roles/:roleId/members", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return platform.setRoleMembers(s, req.params.roleId, req.body.userIds); })));
 app.post("/api/v1/access/users/:userId", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return platform.setAccess(s, req.params.userId, req.body); })));
 app.get("/api/v1/features", wrap(async (req, res) => { const s = await readStore(req); const lic = await platform.licence(); res.json({ features: await platform.features(s), licence: lic, catalog: platform.FEATURES.map(([key, label, description, module]) => ({ key, label, description, module, licensed: !lic.features || lic.features.includes(key) })) }); }));
-app.post("/api/v1/features", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); if (typeof req.body.enableProjects === "boolean" && req.body.enableProjects !== (await projects.enabled(s))) { if (req.user.role !== "ADMIN") fail("Only a system administrator switches Projects on or off", 403); await projects.activate(s, req.body.enableProjects); } return platform.setFeatures(s, req.body); })));
+// 2.3: which areas a company uses is decided by the top (system) administrator only.
+app.post("/api/v1/features", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Only the system administrator chooses the areas a company uses", 403); if (typeof req.body.enableProjects === "boolean" && req.body.enableProjects !== (await projects.enabled(s))) await projects.activate(s, req.body.enableProjects); return platform.setFeatures(s, req.body); })));
 app.get("/api/v1/approvals/types", wrap(async (req, res) => res.json(Object.entries(platform.APPROVAL_TYPES).map(([key, t]) => ({ key, label: t.label })))));
 app.get("/api/v1/approvals/inbox", wrap(async (req, res) => { const s = await readStore(req); res.json(await platform.inbox(s, req.user.id)); }));
 app.get("/api/v1/approvals/for", wrap(async (req, res) => { const s = await readStore(req); const rows = (await s.all("approvals", { entityType: String(req.query.entityType || ""), entityId: Number(req.query.entityId) })); res.json(rows); }));
@@ -1158,6 +1195,8 @@ app.post("/api/v1/cheques/print", wrap(async (req, res) => mutate(req, res, asyn
   permission(req, s.companyId, "BANKING", "WRITE");
   return cheques.recordPrint(s, req.body, { canApprove: req.user.role === "ADMIN" || permitted(req.user, s.companyId, "BANKING", "APPROVE"), gate: (st, rec) => (req.body.sourceType === "settlements" && !rec.chequeApproved ? platform.paymentApproved(st, rec) : null) });
 })));
+app.get("/api/v1/account-mapping", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "ACCOUNTING"); res.json(await amap.list(s)); }));
+app.post("/api/v1/account-mapping", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "ACCOUNTING", "APPROVE"); return amap.save(s, req.body); })));
 app.get("/api/v1/bins/stock", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "INVENTORY"); res.json(await bins.binStock(s, req.query)); }));
 app.get("/api/v1/cheques/test/:layoutId", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "BANKING"); const l = await s.get("chequeLayouts", req.params.layoutId); res.json(cheques.testCheque(l, await s.db.collection("companies").findOne({ id: s.companyId }))); }));
 // ---------------------------------------------------------------- 1.9 structure routes

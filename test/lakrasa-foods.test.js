@@ -42,14 +42,14 @@ test("amount in words for cheques", () => {
 test("Lakrasa Foods: tenant, controls, purchasing and cheque payments", async () => {
   // L01 Provider creates the tenant with its licence.
   const licensed = ["enableInventory", "enableManufacturing", "enableDispatch", "enableBatches", "enableFixedAssets", "enableMultiCurrency", "enableBidding", "enableDeferrals", "enableApprovalMaps", "enableAutomation"];
-  await as(host, "/tenants", { code: "lakrasa", name: "Lakrasa Foods", companyName: "Lakrasa Foods (Pvt) Ltd", baseCurrency: "LKR", adminName: "Lakrasa administrator", adminEmail: "admin@lakrasa.test", adminPassword: "Lakrasa-admin-2026", licensedFeatures: licensed, maxUsers: 5, maxCompanies: 1 });
+  await as(host, "/tenants", { setupMode: "STANDARD", code: "lakrasa", name: "Lakrasa Foods", companyName: "Lakrasa Foods (Pvt) Ltd", baseCurrency: "LKR", adminName: "Lakrasa administrator", adminEmail: "admin@lakrasa.test", adminPassword: "Lakrasa-admin-2026", licensedFeatures: licensed, maxUsers: 5, maxCompanies: 1 });
   const A = await login("admin@lakrasa.test", "Lakrasa-admin-2026", "lakrasa");
   const C = 1;
   await as(A, "/erp/upgrade", { companyId: C });
   // L02 Features: POS is not in the licence.
   await as(A, "/features", { companyId: C, enablePos: true }, "post", 403);
   await as(A, "/features", { companyId: C, enableManufacturing: true, enableProjects: false, enablePos: false, enableService: false });
-  await as(A, "/companies", { companyId: 1, name: "Second company", baseCurrency: "LKR" }, "post", 403); // licence: 1 company
+  await as(A, "/companies", { setupMode: "STANDARD", companyId: 1, name: "Second company", baseCurrency: "LKR" }, "post", 403); // licence: 1 company
   await as(A, "/data/periods", { companyId: C, code: "2026-12", name: "December 2026", startDate: "2026-12-01", endDate: "2026-12-31" });
   let w = await as(A, "/workspace?companyId=" + C);
   const acc = (code) => w.accounts.find((a) => a.code === code).id;

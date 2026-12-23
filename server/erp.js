@@ -89,9 +89,11 @@ const STORES = [
 export async function upgrade(s) {
   const company = await s.collection("companies").findOne({ id: s.companyId }, { session: s.session });
   const changes = [];
+  // 2.3: a clean company gets only reference data (units, currencies, settings).
+  const clean = company?.setupMode === "CLEAN";
   const accounts = await s.all("accounts");
   const byCode = new Map(accounts.map((a) => [a.code, a]));
-  for (const [code, name, accountType, normalBalance, parentCode, reportGroup, cash] of ACCOUNTS) {
+  for (const [code, name, accountType, normalBalance, parentCode, reportGroup, cash] of clean ? [] : ACCOUNTS) {
     if (byCode.has(code)) continue;
     const parent = parentCode ? byCode.get(parentCode) : null;
     const row = await s.add("accounts", {
@@ -105,7 +107,7 @@ export async function upgrade(s) {
     if (!a.reportGroup && GROUP_BY_CODE[a.code]) await s.set("accounts", a.id, { reportGroup: GROUP_BY_CODE[a.code] });
     if (a.code === "1250" && a.name === "Inventory - High-value spices") await s.set("accounts", a.id, { name: "Inventory - High-value items" });
   }
-  for (const [kind, list] of Object.entries(STANDARD_MASTERS)) {
+  for (const [kind, list] of clean ? [] : Object.entries(STANDARD_MASTERS)) {
     const have = await s.all(kind);
     for (const [code, name, o] of list) {
       if (have.some((r) => r.code === code)) continue;
@@ -116,7 +118,7 @@ export async function upgrade(s) {
       changes.push(`${kind} ${code}`);
     }
   }
-  if (!(await s.all("assetCategories")).length && byCode.get("1400") && byCode.get("1490") && byCode.get("6200")) {
+  if (clean) {} else if (!(await s.all("assetCategories")).length && byCode.get("1400") && byCode.get("1490") && byCode.get("6200")) {
     await s.add("assetCategories", { code: "GENERAL", name: "General fixed assets", assetAccountId: byCode.get("1400").id, accumulatedAccountId: byCode.get("1490").id, expenseAccountId: byCode.get("6200").id, gainLossAccountId: byCode.get("4950")?.id || null, accrualAccountId: byCode.get("1590")?.id || null, usefulLifeMonths: 60, depreciationMethod: "STRAIGHT_LINE", depreciationRateBasisPoints: 0, depreciable: true, taxUsefulLifeMonths: 60, taxMethod: "STRAIGHT_LINE", taxRateBasisPoints: 0, isActive: true });
     changes.push("Fixed asset class GENERAL");
   } else
@@ -135,15 +137,18 @@ export async function upgrade(s) {
   if (!currencies.some((c) => c.code === company.baseCurrency) && !CURRENCIES.some((c) => c[0] === company.baseCurrency))
     await s.add("currencies", { code: company.baseCurrency, name: company.baseCurrency, symbol: company.baseCurrency, isActive: true });
   const stores = await s.all("warehouses");
-  for (const [code, name, storeType] of stores.length ? [] : STORES)
+  for (const [code, name, storeType] of stores.length || clean ? [] : STORES)
     if (!stores.some((w) => w.code === code)) {
       await s.add("warehouses", { code, name, storeType, isHighValue: storeType === "HIGH_VALUE", isActive: true });
       changes.push(`Store ${code}`);
     }
   const settings = await s.all("controlSettings");
   if (!settings.length) {
+    const gen = { ...BUSINESS.GENERAL };
+    // 2.3: a clean company starts with every module off; the system administrator chooses.
+    if (clean) for (const k of [...Object.keys(gen), "enableSales", "enablePurchasing", "enableBanking", "enableInventory", "enableFixedAssets", "enablePos", "enableService", "enableProjects", "enableBidding", "enableDeferrals", "enableApprovalMaps", "enableAutomation", "enableMultiCurrency", "enableDispatch", "enableBatches", "enableManufacturing"]) if (k.startsWith("enable")) gen[k] = false;
     await s.add("controlSettings", {
-      ...BUSINESS.GENERAL,
+      ...gen,
       businessType: "GENERAL",
       invoiceStockMode: "ON_INVOICE",
       billFromGrn: true,

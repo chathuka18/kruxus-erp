@@ -30,7 +30,11 @@ export async function seedCompany(
   userId,
   name,
   currency = "LKR",
+  setupMode = "STANDARD",
 ) {
+  // 2.3: CLEAN = nothing pre-made (no chart of accounts, stores, tax codes or
+  // roles); STANDARD = the template chart and masters.
+  const clean = setupMode === "CLEAN";
   await db.collection("companies").insertOne(
     {
       id: companyId,
@@ -39,9 +43,11 @@ export async function seedCompany(
       baseCurrency: currency,
       memberIds: [userId],
       revision: 0,
+      setupMode: clean ? "CLEAN" : "STANDARD",
     },
     { session },
   );
+  if (clean) return;
   const s = new Store(db, session, companyId, userId);
   for (const [code, name, accountType, normalBalance] of STANDARD)
     await s.add("accounts", {

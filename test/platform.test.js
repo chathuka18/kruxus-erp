@@ -36,7 +36,7 @@ async function user(email, name) {
 }
 
 test("tenants get their own database, users and companies", async () => {
-  const t = await as(admin, "/tenants", { code: "acme", name: "Acme Holdings", adminEmail: "boss@acme.test", adminPassword: "acme-password-123", companyName: "Acme Trading", baseCurrency: "USD" });
+  const t = await as(admin, "/tenants", { setupMode: "STANDARD", code: "acme", name: "Acme Holdings", adminEmail: "boss@acme.test", adminPassword: "acme-password-123", companyName: "Acme Trading", baseCurrency: "USD" });
   assert.equal(t.code, "acme");
   const acme = await login("boss@acme.test", "acme-password-123", "acme");
   const w = await as(acme, "/workspace?companyId=1");

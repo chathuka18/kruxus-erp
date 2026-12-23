@@ -36,11 +36,11 @@ async function st(t, path, body, method = body ? "post" : "get") {
   return r;
 }
 test("audit: Projects on in one company, off in another; users limited by company and role", async () => {
-  await as(host, "/tenants", { code: "grp", name: "Group", companyName: "Lakrasa Projects (Pvt) Ltd", baseCurrency: "LKR", adminName: "Admin", adminEmail: "a@grp.test", adminPassword: "Grp-admin-2026-xx" });
+  await as(host, "/tenants", { setupMode: "STANDARD", code: "grp", name: "Group", companyName: "Lakrasa Projects (Pvt) Ltd", baseCurrency: "LKR", adminName: "Admin", adminEmail: "a@grp.test", adminPassword: "Grp-admin-2026-xx" });
   const A = await login("a@grp.test", "Grp-admin-2026-xx", "grp");
   await as(A, "/erp/upgrade", { companyId: 1 });
   const P = 1;
-  const B = (await as(A, "/companies", { companyId: 1, name: "ByteFix Retail (Pvt) Ltd", baseCurrency: "LKR" })).id;
+  const B = (await as(A, "/companies", { setupMode: "STANDARD", companyId: 1, name: "ByteFix Retail (Pvt) Ltd", baseCurrency: "LKR" })).id;
   for (const c of [P, B]) await as(A, "/data/periods", { companyId: c, code: "2026-12", name: "Dec", startDate: "2026-12-01", endDate: "2026-12-31" });
   // switch areas per company
   await as(A, "/features", { companyId: P, enableProjects: true, enablePos: false });
