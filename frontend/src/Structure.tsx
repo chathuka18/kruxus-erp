@@ -71,7 +71,7 @@ export function Attachments({ kind, id, company, canWrite }: { kind: string; id:
           <strong>Drag files here</strong>
           <span className="muted">or</span>
           <label className="btn secondary">Choose files<input ref={input} type="file" multiple hidden aria-label="Choose files to attach" onChange={(e) => upload(e.target.files)} disabled={busy} /></label>
-          <input type="text" placeholder="Note (optional), e.g. supplier invoice scan" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Attachment note" />
+          <input type="text" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Attachment note" />
           <small className="muted">PDF, images, Excel, Word, up to 8 MB each. PDFs and images open in a preview.</small>
         </div>
       )}
@@ -104,7 +104,7 @@ const IMPORT_GROUPS: [string, string[]][] = [
   ["General ledger", ["accounts", "taxRates", "deferralCodes"]],
   ["Receivables & payables", ["customerClasses", "customers", "vendorClasses", "suppliers"]],
   ["Opening balances (go-live)", ["glOpening", "arOpening", "apOpening", "stockOpening"]],
-  ["Transactions", ["arInvoices"]],
+  ["Transactions", ["journals", "arInvoices"]],
   ["Inventory", ["unitsOfMeasure", "warehouses", "itemClasses", "items", "reasonCodes"]],
   ["Cash management", ["bankAccounts", "paymentMethods", "entryTypes"]],
   ["Fixed assets", ["assetCategories", "assets"]],
@@ -229,6 +229,7 @@ export function DataImport({ company, onDone }: { company: Row; onDone: () => vo
           <li><strong>Classes:</strong> customer classes → vendor classes → item classes → reason codes</li>
           <li><strong>Masters:</strong> customers → suppliers → units → stores → items → cash accounts, payment methods, entry types</li>
           <li><strong>Fixed assets:</strong> asset classes → opening asset register</li>
+          <li><strong>Transactions:</strong> journal transactions post as GL batches (GL-000001…) and open from the GL register; AR invoices come in as drafts</li>
           <li><strong>Opening balances</strong> on the go-live date: GL trial balance (without AR, AP and stock accounts) → open customer invoices → open supplier bills → opening stock. Account 3900 must end at zero.</li>
         </ol>
       </div>
@@ -246,12 +247,12 @@ export function DataImport({ company, onDone }: { company: Row; onDone: () => vo
         {result && (
           <>
             <p className={result.errors ? "error" : "notice"} role="status">
-              {result.committed ? (result.invoices != null ? `Created ${result.invoices} draft invoice(s) from ${file}. Review and post them under Receivables › Invoices.` : `Imported ${result.valid} ${result.title.toLowerCase()} from ${file}.`) : result.errors ? `${result.errors} of ${result.total} rows have problems. Fix them in the file and upload it again.` : `All ${result.total} rows are valid.`}
+              {result.committed ? (result.journals != null ? `Created ${result.journals} journal(s) from ${file}${result.batches?.length ? ` · posted as ${result.batches.join(", ")}` : ""}.` : result.invoices != null ? `Created ${result.invoices} draft invoice(s) from ${file}. Review and post them under Receivables › Invoices.` : `Imported ${result.valid} ${result.title.toLowerCase()} from ${file}.`) : result.errors ? `${result.errors} of ${result.total} rows have problems. Fix them in the file and upload it again.` : `All ${result.total} rows are valid.`}
             </p>
             {!result.committed && !result.errors && <button className="btn" disabled={busy} onClick={() => validate(records, false)}>Import {result.total} rows</button>}
             <div className="table-scroll"><table className="data-table record-lines">
               <thead><tr><th>Row</th><th>Code</th><th>Name</th><th>Result</th></tr></thead>
-              <tbody>{(result.results || []).map((r: Row) => <tr key={r.rowNumber} className={r.status === "ERROR" ? "row-error" : ""}><td>{r.rowNumber}</td><td>{r.code}</td><td>{r.name}</td><td>{r.status === "OK" ? (result.committed ? "Imported" : "OK") : r.message}</td></tr>)}</tbody>
+              <tbody>{(result.results || []).map((r: Row) => <tr key={r.rowNumber} className={r.status === "ERROR" ? "row-error" : ""}><td>{r.rowNumber}</td><td>{r.code}</td><td>{r.name}</td><td>{r.status === "OK" ? (r.message && r.message !== "Ready" ? r.message : result.committed ? "Imported" : "OK") : r.message}</td></tr>)}</tbody>
             </table></div>
           </>
         )}
@@ -358,7 +359,7 @@ export function WriteOff({ company, data, perform }: { company: Row; data: Row; 
         <label>Write off balances up to<input inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
         <label>Date<input type="date" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
         <label>Write-off / provision account<select value={accountId} onChange={(e) => setAccountId(e.target.value)}><option value="">Choose…</option>{(data.accounts || []).filter((a: Row) => ["EXPENSE", "ASSET"].includes(a.accountType)).map((a: Row) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</select></label>
-        <label>Board approval / reason<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Board minute 14/2026" /></label>
+        <label>Board approval / reason<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Board minute or reason" /></label>
         <p className="muted">Only customers with <em>Allow write-off</em> ticked on their profile are listed. Posts Dr write-off account / Cr receivables and closes the invoice balance.</p>
       </div>
       {err && <p className="error" role="alert">{err}</p>}

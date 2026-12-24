@@ -127,3 +127,40 @@ export function CompanyBranding({ company, perform, onSaved, canEdit }: { compan
     </div>
   );
 }
+
+// 2.3.1: on the New user form — which companies the person may use, and their roles in each.
+export function UserCompanyAccess({ companies, currentId, value, onChange }: { companies: Row[]; currentId: number; value: Row[]; onChange: (v: Row[]) => void }) {
+  const [roles, setRoles] = useState<Record<number, Row[]>>({});
+  useEffect(() => {
+    for (const g of value) if (g.companyId && !roles[g.companyId])
+      api(`/access?companyId=${g.companyId}`).then((r: Row) => setRoles((x) => ({ ...x, [g.companyId]: (r.roles || []).filter((y: Row) => y.isActive !== false) }))).catch(() => setRoles((x) => ({ ...x, [g.companyId]: [] })));
+  }, [JSON.stringify(value.map((g) => g.companyId))]);
+  const used = new Set(value.map((g) => g.companyId));
+  const set = (i: number, g: Row) => onChange(value.map((x, j) => (j === i ? g : x)));
+  return (
+    <div className="company-access">
+      <h3>Company access</h3>
+      {value.map((g, i) => (
+        <div key={i} className="company-access-row">
+          <label>Company
+            <select value={g.companyId || ""} onChange={(e) => set(i, { companyId: Number(e.target.value), roleIds: [] })} aria-label={`Company ${i + 1}`}>
+              <option value="">Choose…</option>
+              {companies.filter((c) => c.id === g.companyId || !used.has(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <div className="role-picker">
+            {(roles[g.companyId] || []).map((r) => (
+              <label key={r.id} className="check">
+                <input type="checkbox" checked={g.roleIds.includes(r.id)} onChange={(e) => set(i, { ...g, roleIds: e.target.checked ? [...g.roleIds, r.id] : g.roleIds.filter((x: number) => x !== r.id) })} />
+                <span>{r.name}</span>
+              </label>
+            ))}
+            {g.companyId && roles[g.companyId] && !roles[g.companyId].length && <span className="muted">No roles in this company yet — create one under Company roles &amp; access.</span>}
+          </div>
+          {value.length > 1 && <button type="button" className="btn link" onClick={() => onChange(value.filter((_, j) => j !== i))}>Remove</button>}
+        </div>
+      ))}
+      {companies.length > value.length && <button type="button" className="btn secondary" onClick={() => onChange([...value, { companyId: 0, roleIds: [] }])}>Add another company</button>}
+    </div>
+  );
+}

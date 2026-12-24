@@ -13,31 +13,31 @@ const R = (id: string) => "erp-reports?d=" + id;
 // Reports, Profiles (master records) and Preferences (set-up).
 export const workspaces: Workspace[] = [
   { id: "finance", name: "General ledger", icon: "chart", description: "Journals, periods, budgets, deferrals and financial statements",
-    sections: { Transactions: ["journal", "recurring", "deferrals", "revaluations"], Processes: ["month-end", "run-recognition", "yearCloses"], Inquiries: ["journals", "audit"], Reports: ["statements?k=trial-balance", "statements?k=profit-loss", "statements?k=balance-sheet", "report-catalog"], Profiles: ["accounts", "budgets", "currencies", "exchangeRates"], Preferences: ["account-mapping", "periods", "deferralCodes", "branches", "costCenters", "sequences"] } },
+    sections: { Transactions: ["journal", "recurring", "deferrals", "revaluations"], Processes: ["month-end", "run-recognition", "yearCloses"], Inquiries: ["gl-register", "journals", "audit"], Reports: ["statements?k=trial-balance", "statements?k=profit-loss", "statements?k=balance-sheet", "report-catalog"], Profiles: ["accounts", "budgets", "currencies", "exchangeRates"], Preferences: ["account-mapping", "periods", "deferralCodes", "branches", "costCenters", "sequences"] } },
   { id: "payables", name: "Payables (AP)", icon: "minus", description: "Supplier bills, debit adjustments, payments and prepayments",
-    sections: { Transactions: ["ap-bills", "bill-from-grn", "ap-debits", "ap-payments", "ap-prepayments", "ap-apply", "paymentPlans"], Inquiries: ["ap-ageing", "ap-balance-gl"], Reports: [R("grni"), R("topSuppliers"), R("openPurchaseOrders"), "report-catalog"], Profiles: ["suppliers", "supplierPrices"], Preferences: ["vendorClasses", "paymentMethods"] } },
+    sections: { Transactions: ["ap-bills", "bill-from-grn", "ap-debits", "ap-payments", "ap-prepayments", "ap-apply", "paymentPlans"], Inquiries: ["ap-ageing", "ap-balance-gl", "gl-register?module=AP"], Reports: [R("grni"), R("topSuppliers"), R("openPurchaseOrders"), "report-catalog"], Profiles: ["suppliers", "supplierPrices"], Preferences: ["vendorClasses", "paymentMethods"] } },
   { id: "receivables", name: "Receivables (AR)", icon: "plus", description: "Customer invoices, credit memos, receipts, prepayments and write-offs",
-    sections: { Transactions: ["ar-invoices", "ar-cash-sales", "ar-credits", "ar-receipts", "ar-prepayments", "ar-apply"], Processes: ["ar-write-off", "arWriteOffs"], Inquiries: ["ar-ageing", "ar-balance-gl"], Reports: [R("customerAgeing"), R("invoicedNotDispatched"), R("topCustomers"), "report-catalog"], Profiles: ["customers", "priceLists", "activities"], Preferences: ["customerClasses", "paymentMethods"] } },
+    sections: { Transactions: ["ar-invoices", "ar-cash-sales", "ar-credits", "ar-receipts", "ar-prepayments", "ar-apply"], Processes: ["ar-write-off", "arWriteOffs"], Inquiries: ["ar-ageing", "ar-balance-gl", "gl-register?module=AR"], Reports: [R("customerAgeing"), R("invoicedNotDispatched"), R("topCustomers"), "report-catalog"], Profiles: ["customers", "priceLists", "activities"], Preferences: ["customerClasses", "paymentMethods"] } },
   { id: "banking", name: "Cash management", icon: "bank", description: "Cash accounts, cash transactions, fund transfers and bank reconciliation",
-    sections: { Transactions: ["cashTransactions", "fundTransfers"], Processes: ["bank-recon", "bank-rec"], Inquiries: ["cheques", "chequePrints", "bankLines"], Reports: ["report-catalog"], Profiles: ["bankAccounts"], Preferences: ["paymentMethods", "entryTypes", "chequeLayouts"] } },
+    sections: { Transactions: ["cashTransactions", "fundTransfers"], Processes: ["bank-recon", "bank-rec"], Inquiries: ["cheques", "chequePrints", "bankLines", "gl-register?module=CA"], Reports: ["report-catalog"], Profiles: ["bankAccounts"], Preferences: ["paymentMethods", "entryTypes", "chequeLayouts"] } },
   { id: "fixed-assets", name: "Fixed assets", icon: "building", description: "Asset register, depreciation, disposals and FA reports",
-    sections: { Transactions: ["assets"], Processes: ["fa-depreciation", "fa-convert"], Inquiries: ["faTransactions", "faDepreciationRuns"], Reports: ["fa-reports?k=register", "fa-reports?k=by-gl", "fa-reports?k=schedule", "fa-reports?k=tax"], Preferences: ["assetCategories"] } },
+    sections: { Transactions: ["assets"], Processes: ["fa-depreciation", "fa-convert"], Inquiries: ["faTransactions", "faDepreciationRuns", "gl-register?module=FA"], Reports: ["fa-reports?k=register", "fa-reports?k=by-gl", "fa-reports?k=schedule", "fa-reports?k=tax"], Preferences: ["assetCategories"] } },
   { id: "purchasing", name: "Purchasing", icon: "cart", description: "Requisition, quotations, purchase orders and receipts",
     sections: { Transactions: ["requisitions", "rfqs", "supplierQuotes", "procurementAwards", "purchase-orders", "grn", "bill-from-grn"], Reports: [R("openPurchaseOrders"), R("grni"), R("rmPriceTrend"), R("topSuppliers")], Profiles: ["suppliers", "supplierPrices", "items"], Preferences: ["vendorClasses"] } },
   { id: "sales", name: "Sales", icon: "tag", description: "Quotes, orders, invoices and dispatch",
     sections: { Transactions: ["sales-orders", "ar-invoices", "dispatches", "ar-cash-sales", "fulfillments"], Reports: [R("salesByItem"), R("salesByCategory"), R("salesByRep"), R("grossMargin"), R("invoicedNotDispatched")], Profiles: ["customers", "priceLists", "items"], Preferences: ["customerClasses"] } },
   { id: "inventory", name: "Inventory", icon: "box", description: "Items, warehouses, receipts, issues and counts",
-    sections: { Transactions: ["stockAdjustments", "adjustment", "transfer", "bin-move", "stockCounts", "dispatches", "value-adjustment"], Inquiries: ["bin-stock", "stock-dashboard", "stocks", "stockMoves", "stockTags", "binMoves"], Reports: [R("stockByStore"), R("inventoryValuation"), R("fgAgeing"), R("stockLedger"), R("highValueControl")], Profiles: ["items", "warehouses", "bins"], Preferences: ["itemClasses", "reasonCodes", "unitsOfMeasure"] } },
+    sections: { Transactions: ["stockAdjustments", "adjustment", "transfer", "bin-move", "stockCounts", "dispatches", "value-adjustment"], Inquiries: ["bin-stock", "stock-dashboard", "stocks", "stockMoves", "stockTags", "binMoves", "gl-register?module=IN"], Reports: [R("stockByStore"), R("inventoryValuation"), R("fgAgeing"), R("stockLedger"), R("highValueControl")], Profiles: ["items", "warehouses", "bins"], Preferences: ["itemClasses", "reasonCodes", "unitsOfMeasure"] } },
   { id: "production", name: "Manufacturing", icon: "tool", description: "Production orders, bills of material and yield",
-    sections: { Transactions: ["productionBatches"], Reports: [R("batchReport"), R("wastageSummary"), R("fgAgeing")], Profiles: ["boms", "items", "warehouses"] } },
+    sections: { Transactions: ["productionBatches"], Inquiries: ["gl-register?module=MF"], Reports: [R("batchReport"), R("wastageSummary"), R("fgAgeing")], Profiles: ["boms", "items", "warehouses"] } },
   { id: "tax", name: "Tax", icon: "percent", description: "Tax codes, withholding and VAT returns",
-    sections: { Transactions: ["sscl-accrual"], Inquiries: ["taxWithholdings", "ssclAccruals"], Reports: [R("vatSummary"), R("vatOutput"), R("vatInput"), "report-catalog"], Preferences: ["taxRates", "sequences"] } },
+    sections: { Transactions: ["sscl-accrual"], Inquiries: ["taxWithholdings", "ssclAccruals", "gl-register?module=TX"], Reports: [R("vatSummary"), R("vatOutput"), R("vatInput"), "report-catalog"], Preferences: ["taxRates", "sequences"] } },
   { id: "pos", name: "Point of sale", icon: "grid", description: "Registers, sales and returns",
     sections: { Transactions: ["pos", "posSessions", "posSales", "posReturns"], Profiles: ["items", "customers"] } },
   { id: "repairs", name: "Service & repairs", icon: "tool", description: "Service jobs, parts and warranty",
     sections: { Transactions: ["repairs", "repairReservations", "warrantyClaims"] } },
   { id: "projects", name: "Projects", icon: "star", description: "Jobs, budgets, IOUs, job costing and profitability",
-    sections: { Dashboards: ["project-dashboard"], Transactions: ["jobs", "jobBudgets", "ious", "timesheets", "jobIssues", "jobAllocations"], Reports: ["project-reports?r=jobProfitability", "project-reports?r=budgetVsActual", "project-reports?r=iouOutstanding", "project-reports?r=jobCostingLedger", "project-reports"], Profiles: ["resources", "jobCostCategories", "customers"] } },
+    sections: { Dashboards: ["project-dashboard"], Transactions: ["jobs", "jobBudgets", "ious", "timesheets", "jobIssues", "jobAllocations"], Inquiries: ["gl-register?module=PM"], Reports: ["project-reports?r=jobProfitability", "project-reports?r=budgetVsActual", "project-reports?r=iouOutstanding", "project-reports?r=jobCostingLedger", "project-reports"], Profiles: ["resources", "jobCostCategories", "customers"] } },
   { id: "reports", name: "Reports & dashboards", icon: "file", description: "Dashboards, statements and business reports",
     sections: { Dashboards: ["dashboard", "stock-dashboard"], Statements: ["statements?k=profit-loss", "statements?k=balance-sheet", "statements?k=trial-balance"], Reports: ["erp-reports", "report-catalog", "fa-reports", "reports"] } },
   { id: "admin", name: "Administration", icon: "settings", description: "Implementation, tenants, users and roles, approvals, automation and data import",
@@ -52,6 +52,7 @@ export const linkTitle = (id: string) => {
   if (base === "fa-reports" && p.get("k")) return ({ register: "Fixed asset register", "by-gl": "FA balance by GL account", schedule: "Depreciation forecast", tax: "Tax book vs accounting book", transactions: "Fixed asset transactions" } as Record<string, string>)[p.get("k")!] || "Fixed asset reports";
   if (base === "statements" && p.get("k")) return ({ "profit-loss": "Profit & loss", "balance-sheet": "Balance sheet", "trial-balance": "Trial balance" } as Record<string, string>)[p.get("k")!] || "Statements";
   if (id === "ar-statement-report") return "Customer statements";
+  if (base === "gl-register") return p.get("module") ? `GL entries – ${({ AR: "receivables", AP: "payables", CA: "cash", FA: "fixed assets", IN: "inventory", MF: "manufacturing", PM: "projects", TX: "tax" } as Record<string, string>)[p.get("module")!] || p.get("module")}` : "GL transaction register";
   return title(base);
 };
 const baseId = (id: string) => (id === "ar-statement-report" ? "report-catalog" : id.split("?")[0]);
@@ -160,7 +161,7 @@ export function WorkspaceNav({
         .flat()
         // 2.2.2: a workspace shows only if one of its own screens is allowed
         // (screens everyone has, like My approvals, do not count).
-        .some((id) => !["my-approvals", "report-catalog", "dashboard", "search", "items", "warehouses", "bins", "accounts", "taxRates", "paymentMethods", "customers", "suppliers"].includes(baseId(id)) && valid.has(baseId(id)) && allowed(id)),
+        .some((id) => !["my-approvals", "report-catalog", "dashboard", "search", "items", "warehouses", "bins", "accounts", "taxRates", "paymentMethods", "customers", "suppliers", "gl-register"].includes(baseId(id)) && valid.has(baseId(id)) && allowed(id)),
     ),
     selected = visible.find((w) => w.id === open);
   const show = (id: string) => {

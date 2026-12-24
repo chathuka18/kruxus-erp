@@ -27,6 +27,8 @@ import * as statements from "./statements.js";
 import * as analytics from "./analytics.js";
 import * as projects from "./projects.js";
 import * as structure from "./structure.js";
+import * as jmod from "./journals.js";
+import * as hub from "./hub.js";
 domain.masterHooks.pre = structure.preMaster;
 domain.masterHooks.post = structure.postMaster;
 // Approval maps apply only when the company has the feature on (default on).
@@ -431,23 +433,30 @@ app.post(
         tokenVersion: 1,
         permissions,
       };
-      // 2.2.1: creating a user no longer gives silent, role-less access to the
-      // company that happens to be open. Access is given with roles, here
-      // (roleIds) or under Administration › Users & company access.
-      const roleIds = [...new Set((b.roleIds || []).map(Number).filter(Boolean))];
-      for (const id of roleIds) await domain.active(s, "roles", id);
-      user.companyRoles = roleIds.length ? [{ companyId: s.companyId, roleIds }] : [];
+      // 2.3.1: access is given per company with that company's roles:
+      // b.access = [{ companyId, roleIds }] (any companies you administer).
+      // b.roleIds alone still means the open company. No roles = no access.
+      const wanted = Array.isArray(b.access) ? b.access : [{ companyId: s.companyId, roleIds: b.roleIds || [] }];
+      const grants = [];
+      for (const g of wanted) {
+        const cid = Number(g.companyId);
+        const ids = [...new Set((g.roleIds || []).map(Number).filter(Boolean))];
+        if (!cid || !ids.length) continue;
+        if (!(await s.db.collection("companies").findOne({ id: cid }, { session: s.session }))) fail(`Company ${cid} not found`, 404);
+        companyAdmin(req, cid);
+        const cs = new Store(s.db, s.session, cid, req.user.id);
+        for (const id of ids) await domain.active(cs, "roles", id);
+        grants.push({ companyId: cid, roleIds: ids });
+      }
+      user.companyRoles = grants;
       await s.collection("users").insertOne(user, { session: s.session });
-      if (roleIds.length || b.role === "ADMIN" || permissions.length)
-        await s
-          .collection("companies")
-          .updateOne(
-            { id: s.companyId },
-            { $addToSet: { memberIds: user.id } },
-            { session: s.session },
-          );
-      await s.audit("USER_CREATED", user.id, { roleIds });
-      return { ...publicUser(user), accessToThisCompany: !!(roleIds.length || b.role === "ADMIN" || permissions.length) };
+      const memberOf = new Set(grants.map((g) => g.companyId));
+      if (b.role === "ADMIN" || permissions.length) memberOf.add(s.companyId);
+      for (const cid of memberOf)
+        await s.collection("companies").updateOne({ id: cid }, { $addToSet: { memberIds: user.id } }, { session: s.session });
+      const companyNames = (await s.db.collection("companies").find({ id: { $in: [...memberOf] } }, { session: s.session }).toArray()).map((c) => c.name);
+      await s.audit("USER_CREATED", user.id, { grants });
+      return { ...publicUser(user), accessToThisCompany: memberOf.has(s.companyId), companies: companyNames };
     }),
   ),
 );
@@ -1053,6 +1062,28 @@ default:fail('Unknown banking action',404);}})));
 app.get('/api/v1/bank/missing-references',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');res.json(await bankReference.missingReferences(s));}));
 app.post('/api/v1/bank/repair-reference',wrap(async(req,res)=>mutate(req,res,async s=>{permission(req,s.companyId,'BANKING','WRITE');return bankReference.repairReference(s,req.body);}))); 
 app.get("/api/v1/erp/statements/:kind", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await statements.statement(s, req.params.kind, req.query)); }));
+// 2.4: GL batches by module, two-way links to source documents, the posted-entries register.
+app.get("/api/v1/gl/modules", wrap(async (req, res) => res.json(jmod.MODULES)));
+app.get("/api/v1/gl/register", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await jmod.register(s, req.query)); }));
+app.get("/api/v1/gl/journals/:id", wrap(async (req, res) => {
+  const s = await readStore(req); reportPermission(req, s.companyId, "finance");
+  const j = await s.get("journals", positive(req.params.id));
+  const accounts = new Map((await s.all("accounts")).map((a) => [a.id, a]));
+  const reversal = j.reversalJournalId ? await s.get("journals", j.reversalJournalId).catch(() => null) : null;
+  const reverses = (await s.all("journals")).find((x) => x.reversalJournalId === j.id) || null;
+  res.json({ ...j, module: j.module || (await jmod.moduleOf(s, j.sourceType, j.sourceId)), moduleName: jmod.MODULES[j.module] || "", source: await jmod.resolveSource(s, j),
+    lines: j.lines.map((l) => ({ ...l, accountCode: accounts.get(l.accountId)?.code, accountName: accounts.get(l.accountId)?.name })),
+    reversal: reversal && { id: reversal.id, batchNumber: reversal.batchNumber }, reverses: reverses && { id: reverses.id, batchNumber: reverses.batchNumber } });
+}));
+app.get("/api/v1/gl/source-journals", wrap(async (req, res) => {
+  const s = await readStore(req); const table = String(req.query.table || ""); const id = positive(req.query.id);
+  if (!domain.TYPES[table] && table !== "expenses") fail("Unknown record type", 404);
+  const rec = await s.get(table, id);
+  if (!permitted(req.user, s.companyId, readModule(table, rec), "READ")) fail("Access denied", 403);
+  const accounts = new Map((await s.all("accounts")).map((a) => [a.id, a]));
+  res.json((await jmod.journalsOf(s, table, id)).map((j) => ({ ...j, lines: j.lines.map((l) => ({ ...l, accountCode: accounts.get(l.accountId)?.code, accountName: accounts.get(l.accountId)?.name })) })));
+}));
+app.get("/api/v1/hub/:segment", wrap(async (req, res) => { const s = await readStore(req); res.json(await hub.segment(s, req.params.segment, (m) => permitted(req.user, s.companyId, m, "READ"))); }));
 app.get("/api/v1/erp/ledger", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await statements.accountLedger(s, req.query)); }));
 app.get("/api/v1/erp/dashboard/:kind", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await analytics.dashboard(s, req.params.kind, req.query)); }));
 app.get("/api/v1/erp/sequences", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "CONTROLS"); res.json(await numbering.listSequences(s)); }));

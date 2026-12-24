@@ -6,6 +6,7 @@ import * as bins from "./bins.js";
 import * as amap from "./accounts-map.js";
 import { nextNumber, SERIES } from "./numbering.js";
 import * as projects from "./projects.js";
+import * as jmod from "./journals.js";
 import {
   num,
   positive,
@@ -296,8 +297,12 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
   if (!Number.isSafeInteger(debit) || debit !== credit)
     fail("Journal debits must equal credits");
   const bankRefs=await bankReference.journalReferences(s,when,rows,sourceType,sourceId);
+  const module = await jmod.moduleOf(s, sourceType, sourceId);
+  const batchNumber = await nextNumber(s, `JOURNAL_${module}`, { date: when });
   const entry = await s.add("journals", {
     entryDate: when,
+    module,
+    batchNumber,
     memo: text(memo, "Memo", 1000),
     lines: rows,
     sourceType,

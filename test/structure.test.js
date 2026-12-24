@@ -187,9 +187,9 @@ test("1.9 set-up, classes, cash management, fixed assets, write-off, import and 
 test("AR invoices import from a spreadsheet as grouped drafts", async () => {
   await load();
   const recs = [
-    { invoiceRef: "WMS-1", customerCode: "C-1", date: "2026-07-10", itemCode: "STORAGE", description: "Pallet storage July", quantity: "120", unitPrice: "450" },
-    { invoiceRef: "WMS-1", customerCode: "C-1", date: "2026-07-10", itemCode: "STORAGE", description: "Handling", quantity: "10", unitPrice: "1,000" },
-    { invoiceRef: "WMS-2", customerCode: "C-REL", date: "2026-07-11", itemCode: "STORAGE", quantity: "1", unitPrice: "5000" },
+    { invoiceRef: "IMP-1", customerCode: "C-1", date: "2026-07-10", itemCode: "STORAGE", description: "Pallet storage July", quantity: "120", unitPrice: "450" },
+    { invoiceRef: "IMP-1", customerCode: "C-1", date: "2026-07-10", itemCode: "STORAGE", description: "Handling", quantity: "10", unitPrice: "1,000" },
+    { invoiceRef: "IMP-2", customerCode: "C-REL", date: "2026-07-11", itemCode: "STORAGE", quantity: "1", unitPrice: "5000" },
   ];
   const pre = await call("/import/masters", { companyId: C, kind: "arInvoices", records: recs, preview: true });
   assert.equal(pre.errors, 0, JSON.stringify(pre.results));

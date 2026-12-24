@@ -102,6 +102,15 @@ test("2.3: clean company from scratch", async () => {
   await as(A, `/access/roles/${adminRole.id}/members`, { companyId: C, userIds: [] });
   const U3 = await login("x@acme.test", "Acme-user-2026-xx", "acme");
   assert.deepEqual(await as(U3, "/companies"), []);
+  // 2.3.1: create a user from the main company who may use ONLY company X
+  const only = await as(A, "/users", { companyId: 1, email: "onlyx@acme.test", fullName: "Only X", password: "Acme-user-2026-xx", role: "STAFF", permissions: [], access: [{ companyId: C, roleIds: [role.id] }] });
+  assert.equal(only.accessToThisCompany, false);
+  assert.deepEqual(only.companies, ["X Holdings (Pvt) Ltd"]);
+  const O = await login("onlyx@acme.test", "Acme-user-2026-xx", "acme");
+  assert.deepEqual((await as(O, "/companies")).map((c) => c.id), [C]);
+  assert.equal((await st(O, "/workspace?companyId=1")).status, 403);
+  // a role from another company is refused
+  assert.equal((await st(A, "/users", { companyId: 1, email: "bad@acme.test", fullName: "Bad", password: "Acme-user-2026-xx", role: "STAFF", permissions: [], access: [{ companyId: 1, roleIds: [role.id] }] })).status, 404);
   // branding
   assert.equal((await st(A, `/companies/${C}/branding`, { companyId: C, primary: "red" })).status, 400);
   await as(A, `/companies/${C}/branding`, { companyId: C, primary: "#059669", accent: "#10B981", sidebar: "#052E2B", topbar: "#FFFFFF", mode: "light" });

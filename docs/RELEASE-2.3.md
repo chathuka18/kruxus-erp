@@ -42,3 +42,10 @@
   pass `setupMode: "STANDARD"` for the template.
 - Tests: `test/release-2.3.test.js` (clean company from scratch to a posted invoice, mapping, role members, modules,
   branding), `test/ui23.mjs` (screens). Full model suite 136 pass; browser acceptance pass.
+
+## 2.3.1 — choose the company when creating a user
+- The New user form has **Company access**: pick the company (from any company you are in) and tick that company's roles;
+  "Add another company" for more. The user gets access only to the companies chosen, whichever company is open
+  when you create them. Leaving it empty creates the user without access (add them to a company role later).
+- API: `POST /users` takes `access: [{ companyId, roleIds }]`; roles must belong to that company, and you must
+  administer each company named.

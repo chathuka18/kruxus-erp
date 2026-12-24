@@ -6,8 +6,9 @@ import { num, positive, text, date, scaled, round, today, version } from "./valu
 import * as d from "./domain.js";
 import * as enterprise from "./enterprise.js";
 import { nextNumber, SERIES } from "./numbering.js";
+import * as jmod from "./journals.js";
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 // Business profiles switch whole areas on or off; every flag can be changed afterwards.
 export const BUSINESS = {
   GENERAL: { enableInventory: true, enableManufacturing: false, enablePos: false, enableService: false, enableDispatch: false, enableBatches: true },
@@ -161,6 +162,9 @@ export async function upgrade(s) {
     changes.push("Control settings");
   }
   else if (!settings[0].businessType) await s.set("controlSettings", settings[0].id, { businessType: "GENERAL", ...BUSINESS.GENERAL, ...(settings[0].invoiceStockMode === "ON_GIN" ? { enableDispatch: true } : {}) });
+  // 2.4: every posted journal gets its module and a batch number from that module's sequence.
+  const numbered = await jmod.backfill(s, nextNumber);
+  if (numbered) changes.push(`${numbered} journals numbered by module`);
   await s.collection("companies").updateOne({ id: s.companyId }, { $set: { schemaVersion: SCHEMA_VERSION } }, { session: s.session });
   await s.audit("COMPANY_UPGRADED_1_6", s.companyId, { changes });
   return { upgraded: true, schemaVersion: SCHEMA_VERSION, changes };

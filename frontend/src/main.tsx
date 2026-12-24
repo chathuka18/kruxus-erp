@@ -15,11 +15,12 @@ import { Statements } from "./Statements";
 import { ManagementDashboard, StockDashboard } from "./Dashboards";
 import { ErpReports } from "./ErpReports";
 import { SegmentHub } from "./SegmentHub";
+import { GlRegister } from "./Ledger";
 import { SearchBox } from "./SearchBox";
 import { workspaces } from "./WorkspaceNav";
 import { printCheque } from "./Cheque";
 import { BinStock } from "./Bins";
-import { AccountMapping, CompanyBranding, applyBrand } from "./Setup";
+import { AccountMapping, CompanyBranding, applyBrand, UserCompanyAccess } from "./Setup";
 import { TenantConsole, AccessCenter, Features, ApprovalMaps, MyApprovals, ApprovalPanel, approvalEntity, NotificationBell, Automation, Checklist, Cockpit } from "./Platform";
 import { DataImport, DepreciationRun, ConvertPurchases, FaReports, WriteOff, Ageing, BalanceByGl, RunRecognition } from "./Structure";
 import { JobForm, BudgetForm, IouForm, TimesheetForm, IssueForm, AllocationForm, JobScreen, IouScreen, ProjectRecord, ProjectDashboard, ProjectReports, AccessGuide } from "./Projects";
@@ -92,7 +93,9 @@ function Form({
   currency,
   defaults: viewDefaults,
   manualNumber,
+  companies,
 }: {
+  companies?: Row[];
   kind: string;
   data: Row;
   initial?: Row;
@@ -195,7 +198,7 @@ function Form({
       ],
   );
   const [allocations, setAllocations] = useState<Row>({}),
-    [roleIds, setRoleIds] = useState<number[]>([]),
+    [grants, setGrants] = useState<Row[]>(() => [{ companyId: data.__companyId || (companies || [])[0]?.id || 0, roleIds: [] }]),
     [files, setFiles] = useState<File[]>([]),
     [permissions, setPermissions] = useState<Row[]>(
       () => initial?.permissions || [],
@@ -425,7 +428,7 @@ function Form({
           });
         delete b.csv;
       }
-      if (kind === "users") { b.permissions = []; b.roleIds = roleIds; }
+      if (kind === "users" && !initial) { b.permissions = []; b.access = grants.filter((g) => g.companyId && g.roleIds.length); }
       if (files.length) {
         if (files.some((f) => f.size > 8 * 1024 * 1024)) throw Error("Each attachment must be 8 MB or smaller");
         b.__files = files;
@@ -916,19 +919,8 @@ function Form({
             )}
           </>
         )}
-        {kind === "users" && (
-          <>
-            <h3>Access to this company</h3>
-            <div className="role-picker">
-              {(data.roles || []).filter((r: Row) => r.isActive !== false).map((r: Row) => (
-                <label key={r.id} className="check">
-                  <input type="checkbox" checked={roleIds.includes(r.id)} onChange={(e) => setRoleIds(e.target.checked ? [...roleIds, r.id] : roleIds.filter((x) => x !== r.id))} />
-                  <span>{r.name}</span>
-                </label>
-              ))}
-              {!(data.roles || []).length && <span className="muted">This company has no roles yet: open Administration › Roles &amp; access rights and create the predefined roles.</span>}
-            </div>
-          </>
+        {kind === "users" && !initial && (
+          <UserCompanyAccess companies={companies || []} currentId={data.__companyId} value={grants} onChange={setGrants} />
         )}
       </fieldset>
       {error && (
@@ -1060,7 +1052,7 @@ function App() {
     if (user && company) {
       localStorage.setItem("kruxus_mern_company", String(company.id));
       (async () => {
-        if (user.role === "ADMIN" && (company.schemaVersion || 15) < 22) {
+        if (user.role === "ADMIN" && (company.schemaVersion || 15) < 23) {
           try {
             await api("/erp/upgrade", { companyId: company.id });
             setCompanies(await api("/companies"));
@@ -1181,8 +1173,8 @@ function App() {
     }
     if (kind === "users" && !panel?.record) {
       setPanel(null);
-      const msg = result.accessToThisCompany ? `${result.fullName} can now sign in to ${company?.name}.` : `${result.fullName} was created without company access. Click "Give access" on their row and tick their roles.`;
-      if (!result.accessToThisCompany) navigate("users-access");
+      const msg = (result.companies || []).length ? `${result.fullName} can sign in to: ${result.companies.join(", ")}.` : `${result.fullName} was created without company access. Add them to a company role.`;
+      if (!(result.companies || []).length) navigate("users-access");
       setTimeout(() => setNotice(msg), 60);
       load(true);
       return;
@@ -1350,7 +1342,7 @@ function App() {
     }
   }
   useEffect(() => {
-    if (user && company && view === "dashboard" && can("REPORTS"))
+    if (user && company && view === "dashboard" && can("REPORTS") && (can("ACCOUNTING") || can("FINANCE") || can("BANKING")))
       api(`/reports/trial-balance?companyId=${company.id}&asOf=${day()}`)
         .then(setReport)
         .catch(() => {});
@@ -1801,13 +1793,14 @@ function App() {
       <Form
         key={`${k}-${panel.record?.id || "new"}-${company?.id}`}
         kind={k}
-        data={data}
+        data={{ ...data, __companyId: company?.id }}
         initial={panel.record?.id ? panel.record : undefined}
         defaults={{ ...(vd?.defaults || {}), ...(panel.record && !panel.record.id ? panel.record : {}) }}
         manualNumber={!panel.record?.id && seqModes[sequenceFor(k, { ...(vd?.defaults || {}), ...(panel.record || {}) })] === "MANUAL"}
         onSave={save}
         onCancel={() => setPanel(null)}
         currency={company?.baseCurrency || "LKR"}
+        companies={companies.filter((c) => user.role === "ADMIN" || (c.myRoleCount ?? 0) > 0)}
       />
     );
   }
@@ -1846,6 +1839,7 @@ function App() {
   const reportOk = (d: string) => can("REPORTS") && (REPORT_AREA[d] ? can(REPORT_AREA[d]) : financeReader());
   const allowed = (id: string) => {
     if (id.startsWith("erp-reports?d=")) return reportOk(id.slice("erp-reports?d=".length));
+    if (id.startsWith("gl-register")) return financeReader() && can("REPORTS");
     if (["fin-statements", "erp-statements", "ledger", "month-end", "reports"].includes(id) && !financeReader()) return false;
     return !featureOff(id) && allowedBase(id);
   };
@@ -1898,7 +1892,7 @@ function App() {
           </div>
         </div>
         <WorkspaceNav view={view} scope={`kruxus:${user.id}:${company?.id}`} allowed={allowed}/>
-        <div className="sidebar-foot">KRUXUS 2.3.0{refreshing ? " · refreshing…" : ""}</div>
+        <div className="sidebar-foot">KRUXUS 2.4{refreshing ? " · refreshing…" : ""}</div>
       </aside>
       <main>
         <header className="topbar">
@@ -1940,7 +1934,7 @@ function App() {
           </button>
         </header>
         <div className="content">
-          <div className="page-header">
+          <div className={"page-header" + (!detail && (view.startsWith("ws-") || view === "gl-register") ? " own-head" : "")}>
             <div>
               <p className="eyebrow">{company?.name}</p>
               <h1>{view.startsWith("ws-") ? workspaces.find((w) => w.id === view.slice(3))?.name || "Workspace" : title(view)}</h1>
@@ -2051,13 +2045,15 @@ function App() {
                   <button className="btn secondary" onClick={() => navigate("dashboard")}>Back to dashboard</button>
                 </div>
               ) : view.startsWith("ws-") ? (
-                <SegmentHub id={view.slice(3)} data={data} allowed={allowed} currency={company?.baseCurrency || "LKR"} />
+                <SegmentHub id={view.slice(3)} company={company!} allowed={allowed} onOpen={(k, r) => setDetail({ ...((data[k] || []).find((x: Row) => x.id === r.id) || r), __kind: k })} />
               ) : view === "tenants" ? (
                 <TenantConsole />
               ) : view === "bin-stock" ? (
                 <BinStock company={company!} data={data} onMove={can("INVENTORY", "canWrite") ? () => navigate("bin-move") : undefined} />
               ) : view === "users-access" || view === "roles" ? (
                 <AccessCenter company={company!} data={data} perform={perform} />
+              ) : view === "gl-register" ? (
+                <GlRegister key={route} company={company!} data={data} query={routeQuery} onOpen={(k, r) => setDetail({ ...((data[k] || []).find((x: Row) => x.id === r.id) || r), __kind: k })} />
               ) : view === "account-mapping" ? (
                 <AccountMapping company={company!} data={data} perform={perform} canEdit={can("ACCOUNTING", "canApprove")} />
               ) : view === "company-branding" ? (

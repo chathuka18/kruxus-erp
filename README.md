@@ -1,6 +1,6 @@
 # KRUXUS — MERN source project
 
-**Current release: 2.3.0.** Clean companies with account mapping, company roles with members, modules chosen by the system administrator, per-company branding, modern interface, attachments on new documents. Read [docs/RELEASE-2.3.md](docs/RELEASE-2.3.md).
+**Current release: 2.4.** GL batches by module (AR, AP, CA, FA, IN, MF, PM, TX, GL) with two-way links to source documents, journal transactions import, the GL transaction register, and live data-driven dashboards for every area. Read [docs/RELEASE-2.4.md](docs/RELEASE-2.4.md) (2.3: [docs/RELEASE-2.3.md](docs/RELEASE-2.3.md)).
 
 **2.2:** Bins inside warehouses (put-away, serial-by-bin search, pick rules, QC bins), approved stock adjustments, store-keeper goods receipts, zero-rated/exempt VAT lines and SSCL accrual. Read [docs/RELEASE-2.2.md](docs/RELEASE-2.2.md).
 

@@ -15,6 +15,7 @@ export function enrich(resource: string, rows: Row[], data: Row): Row[] {
     const it = new Map((data.items || []).map((c: Row) => [c.id, c])), wh = new Map((data.warehouses || []).map((c: Row) => [c.id, c])), bn = new Map((data.bins || []).map((c: Row) => [c.id, c]));
     return rows.map((r) => ({ ...r, itemCode: (it.get(r.itemId) as any)?.code || "", itemName: (it.get(r.itemId) as any)?.name || "", warehouseCode: (wh.get(r.warehouseId) as any)?.code || "", binCode: (bn.get(r.binId) as any)?.code || "", serials: (r.tags || []).map((t: Row) => t.tag).join(", ") || r.tag || "", qty: r.quantity4 != null ? r.quantity4 / 10000 : r.quantity }));
   }
+  if (resource === "journals") return rows.map((r) => ({ ...r, sourceLabel: String(r.sourceType || "").replace(/_/g, " ").toLowerCase().replace(/^./, (x) => x.toUpperCase()) }));
   if (!partyKinds.has(resource) && !["productionBatches", "priceLists", "stocks", "accounts", "items", "customers"].includes(resource)) return rows;
   const customers = new Map((data.customers || []).map((c: Row) => [c.id, c]));
   const suppliers = new Map((data.suppliers || []).map((c: Row) => [c.id, c]));
@@ -91,6 +92,8 @@ export function columnsFor(view: string, resource: string, company: Row): Column
       return [c("code", "Customer ID"), c("name", "Name"), c("category", "Category"), c("priceCategory", "Price category"), c("salesRep", "Sales rep"), c("phone", "Phone"), c("email", "Email"), c("termsDays", "Credit days", "number"), c("creditLimitMinor", "Credit limit", "money"), c("balanceMinor", "Balance", "money"), c("isActive", "Active", "boolean"), c("id", "ID", "number")];
     case "items":
       return [c("code", "Item ID"), c("name", "Description"), c("itemClass", "Class", "text", { options: ["RAW_MATERIAL", "PACKING", "FINISHED_GOOD", "TRADING", "CONSUMABLE", "SERVICE"] }), c("category", "Category"), c("unitOfMeasure", "UOM"), c("packWeight", "Pack weight", "number"), c("packWeightUom", "Pack unit"), c("trackingMode", "Batch tracking"), c("highValue", "High value", "boolean"), c("shelfLifeDays", "Shelf life", "number"), c("salesPriceMinor", "Sales price", "money"), c("defaultStore", "Default store"), c("isActive", "Active", "boolean"), c("id", "ID", "number")];
+    case "journals":
+      return [c("batchNumber", "GL batch"), c("module", "Module", "text", { options: ["AR", "AP", "CA", "FA", "IN", "MF", "SV", "PM", "TX", "GL", "PS"] }), c("entryDate", "Date", "date"), c("memo", "Description"), c("sourceLabel", "Source"), c("totalMinor", "Amount", "money"), c("status", "Status", "text", { options: ["POSTED"] })];
     case "accounts":
       return [c("code", "Account"), c("name", "Description"), c("accountType", "Type", "text", { options: ["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"] }), c("parentCode", "Parent account"), c("reportGroup", "Statement line"), c("normalBalance", "Normal balance"), c("isCashAccount", "Cash", "boolean"), c("isActive", "Active", "boolean"), c("id", "ID", "number")];
     case "stocks":

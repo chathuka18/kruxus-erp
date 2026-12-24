@@ -4,6 +4,7 @@
 // optional monthly or yearly restart. Numbers are taken inside the posting
 // transaction, so a failed save never consumes a number.
 import { fail } from "./db.js";
+import { SEQ_ENTRIES } from "./journals.js";
 
 const M = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 // code: [description, default prefix, legacy prefix, collection, number field, group]
@@ -41,6 +42,7 @@ export const SEQUENCES = {
   FA_DEPRECIATION: ["Depreciation run", "DEP", null, "faDepreciationRuns", "number", "Fixed assets"],
   TAX_INVOICE: ["Tax invoice serial (IRD)", "", null, "documents", "taxInvoiceNumber", "Tax"],
   TAX_CREDIT_NOTE: ["Tax credit note serial (IRD)", "", null, "credits", "taxCreditNoteNumber", "Tax"],
+  ...SEQ_ENTRIES,
 };
 // Older call sites pass these keys.
 export const SERIES = {
@@ -64,7 +66,7 @@ export async function defaults(s, code) {
   const used = await legacyCounter(s, legacy);
   if (TAX.has(code))
     return { code, name, group, collection, field, mode: "AUTO", format: "IRD", prefix: "", suffix: "", padding: 5, nextNumber: 1, classCode: code === "TAX_INVOICE" ? "INV1" : "CRN1", reset: "YEARLY", period: "", isActive: true };
-  return { code, name, group, collection, field, mode: "AUTO", format: "STANDARD", prefix: used ? `${legacy}-` : prefix, suffix: "", padding: used ? 6 : 4, nextNumber: used + 1, classCode: "", reset: "NEVER", period: "", isActive: true };
+  return { code, name, group, collection, field, mode: "AUTO", format: "STANDARD", prefix: used ? `${legacy}-` : prefix, suffix: "", padding: used ? 6 : code.startsWith("JOURNAL_") ? 6 : 4, nextNumber: used + 1, classCode: "", reset: "NEVER", period: "", isActive: true };
 }
 export async function listSequences(s) {
   const saved = await s.all("sequences");

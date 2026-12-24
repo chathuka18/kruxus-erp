@@ -777,7 +777,8 @@ export const IMPORT_SPECS = {
   bankAccounts: { title: "Cash accounts (bank & petty cash)", module: "BANKING", columns: [C("code", "Cash account", { required: true, example: "BOC-CUR" }), C("name", "Description", { required: true, example: "BOC current account" }), C("accountNumber", "Bank account number", { required: true, example: "0001234567" }), C("glAccountCode", "GL cash account code", { required: true, lookup: "accounts", field: "glAccountId", example: "1010" }), C("bankName", "Bank"), C("branch", "Branch")] },
   assetCategories: { title: "Fixed asset classes", module: "ASSETS", columns: [C("code", "Class code", { required: true, example: "COMP" }), C("name", "Class name", { required: true, example: "Computer equipment" }), C("usefulLifeMonths", "Useful life (months)", { type: "number", required: true, example: "48" }), C("depreciationMethod", "Method", { options: ["STRAIGHT_LINE", "REDUCING_BALANCE"], example: "STRAIGHT_LINE" }), C("assetAccountCode", "Asset cost account code", { required: true, lookup: "accounts", field: "assetAccountId" }), C("accumulatedAccountCode", "Accumulated depreciation account code", { required: true, lookup: "accounts", field: "accumulatedAccountId" }), C("expenseAccountCode", "Depreciation expense account code", { required: true, lookup: "accounts", field: "expenseAccountId" }), C("gainLossAccountCode", "Gain/loss on disposal account code", { lookup: "accounts", field: "gainLossAccountId" }), C("accrualAccountCode", "FA accrual (clearing) account code", { lookup: "accounts", field: "accrualAccountId" }), C("taxUsefulLifeMonths", "Tax book life (months)", { type: "number" })] },
   assets: { title: "Fixed asset register (opening)", module: "ASSETS", columns: [C("code", "Asset number", { hint: "Blank: next FA number", example: "FA-0001" }), C("name", "Description", { required: true, example: "Dell laptop" }), C("classCode", "Asset class code", { required: true, lookup: "assetCategories", field: "categoryId", example: "COMP" }), C("date", "Acquisition date", { required: true, type: "date", example: "2024-04-15" }), C("cost", "Cost", { required: true, type: "money", field: "costMinor", example: "350000" }), C("accumulatedDepreciation", "Accumulated depreciation at go-live", { type: "money", field: "openingAccumulatedMinor", example: "120000" }), C("openingThroughDate", "Depreciated up to (go-live date)", { type: "date", example: "2026-03-31" }), C("usefulLifeMonths", "Useful life (months)", { type: "number", hint: "Blank: from the class" }), C("salvage", "Residual value", { type: "money", field: "salvageMinor" }), C("offsetAccountCode", "Opening balance offset account code", { required: true, lookup: "accounts", field: "offsetAccountId", example: "3000" }), C("location", "Location"), C("department", "Division / department"), C("custodian", "Custodian"), C("serialNumber", "Serial number"), C("quantity", "Units", { type: "number", example: "1" })] },
-  arInvoices: { title: "AR invoices (e.g. from WMS)", module: "SALES", transactional: true, columns: [C("invoiceRef", "Invoice group / WMS ref", { required: true, example: "WMS-1001", hint: "Rows with the same value become one invoice" }), C("customerCode", "Customer code", { required: true, lookup: "customers", field: "partyId", example: "C-ABC" }), C("date", "Invoice date", { required: true, type: "date", example: "2026-12-14" }), C("dueDate", "Due date", { type: "date", hint: "Blank: invoice date + customer terms" }), C("itemCode", "Service / item code", { required: true, lookup: "items", field: "itemId", example: "STORAGE" }), C("description", "Line description", { example: "Pallet storage December" }), C("quantity", "Quantity", { required: true, type: "number", example: "120" }), C("unitPrice", "Unit price", { required: true, type: "money", field: "unitPriceMinor", example: "450" }), C("taxCode", "Tax code", { lookup: "taxRates", field: "taxRateId", hint: "Blank: the item's default tax" }), C("customerReference", "Customer reference / PO")] },
+  arInvoices: { title: "AR invoices", module: "SALES", transactional: true, columns: [C("invoiceRef", "Invoice group reference", { required: true, example: "IMP-1001", hint: "Rows with the same value become one invoice" }), C("customerCode", "Customer code", { required: true, lookup: "customers", field: "partyId", example: "C-ABC" }), C("date", "Invoice date", { required: true, type: "date", example: "2026-12-14" }), C("dueDate", "Due date", { type: "date", hint: "Blank: invoice date + customer terms" }), C("itemCode", "Service / item code", { required: true, lookup: "items", field: "itemId", example: "STORAGE" }), C("description", "Line description", { example: "Pallet storage December" }), C("quantity", "Quantity", { required: true, type: "number", example: "120" }), C("unitPrice", "Unit price", { required: true, type: "money", field: "unitPriceMinor", example: "450" }), C("taxCode", "Tax code", { lookup: "taxRates", field: "taxRateId", hint: "Blank: the item's default tax" }), C("customerReference", "Customer reference / PO")] },
+  journals: { title: "Journal transactions (GL)", module: "ACCOUNTING", journal: true, columns: [C("reference", "Journal reference", { required: true, example: "JV-2026-12-01", hint: "Rows with the same reference become one balanced journal" }), C("date", "Posting date", { required: true, type: "date", example: "2026-12-31" }), C("accountCode", "Account code", { required: true, lookup: "accounts", field: "accountId", example: "6100" }), C("description", "Line description", { example: "December accrual" }), C("debit", "Debit", { type: "money", field: "debitMinor", example: "25000" }), C("credit", "Credit", { type: "money", field: "creditMinor", example: "" }), C("costCenterCode", "Cost centre code", { lookup: "costCenters", field: "costCenterId" }), C("branchCode", "Branch code", { lookup: "branches", field: "branchId" }), C("memo", "Journal memo", { hint: "Taken from the first row of each journal" }), C("post", "Post", { type: "boolean", example: "Yes", hint: "Yes (default): post to the GL as a GL batch. No: leave as a draft journal" })] },
   glOpening: { title: "Opening GL trial balance", module: "ACCOUNTING", opening: "GL", columns: [C("date", "Opening date", { required: true, type: "date", example: "2026-04-01", hint: "Same date on every row: the go-live date" }), C("accountCode", "Account code", { required: true, lookup: "accounts", field: "account", example: "1010" }), C("debit", "Debit", { type: "money", field: "debitMinor", example: "250000" }), C("credit", "Credit", { type: "money", field: "creditMinor" }), C("description", "Description")] },
   arOpening: { title: "Opening customer balances (open invoices)", module: "SALES", opening: "AR", columns: [C("openingDate", "Go-live (posting) date", { required: true, type: "date", example: "2026-04-01", hint: "Same date as the GL opening; the invoice keeps its own date for ageing" }), C("customerCode", "Customer code", { required: true, lookup: "customers", field: "party", example: "C-ABC" }), C("reference", "Invoice number (old system)", { required: true, example: "INV-1029" }), C("date", "Invoice date", { required: true, type: "date", example: "2026-03-15" }), C("dueDate", "Due date", { type: "date", example: "2026-04-14" }), C("amount", "Open amount", { required: true, type: "money", field: "amountMinor", example: "125000" })] },
   apOpening: { title: "Opening supplier balances (open bills)", module: "PURCHASES", opening: "AP", columns: [C("openingDate", "Go-live (posting) date", { required: true, type: "date", example: "2026-04-01", hint: "Same date as the GL opening; the invoice keeps its own date for ageing" }), C("supplierCode", "Supplier code", { required: true, lookup: "suppliers", field: "party", example: "S-XYZ" }), C("reference", "Bill number (supplier)", { required: true, example: "B-5581" }), C("date", "Bill date", { required: true, type: "date", example: "2026-03-20" }), C("dueDate", "Due date", { type: "date" }), C("amount", "Open amount", { required: true, type: "money", field: "amountMinor", example: "84000" })] },
@@ -828,6 +829,7 @@ export async function importMasters(s, b, saveMaster) {
   const results = [];
   const createdIds = [];
   if (spec.transactional) return importInvoices(s, b, spec);
+  if (spec.journal) return importJournals(s, b, spec);
   if (spec.opening) return importOpening(s, b, spec, saveMaster);
   for (let i = 0; i < b.records.length; i++) {
     const raw = b.records[i] || {};
@@ -919,6 +921,71 @@ async function importInvoices(s, b, spec) {
   const r = await s.add("imports", { kind: b.kind, count: created.length, ids: created, fileName: String(b.fileName || "").slice(0, 200), status: "COMMITTED" });
   await s.audit("INVOICES_IMPORTED", r.id, { count: created.length });
   return { ...r, committed: true, ...summary };
+}
+
+// 2.4: journal transactions. Rows are grouped by reference into balanced
+// journals, checked in full on preview, then created as manual journals and
+// posted as GL-module batches (GL-000123) that link back to the journal.
+async function importJournals(s, b, spec) {
+  const groups = new Map(), results = [];
+  for (let i = 0; i < b.records.length; i++) {
+    const raw = b.records[i] || {}, rowNumber = Number(raw.__row || i + 2);
+    try {
+      const v = {};
+      for (const col of spec.columns) {
+        const x = convertCell(col, raw[col.key]);
+        if (x === undefined) { if (col.required) throw Error(`${col.label} is required`); continue; }
+        v[col.field || col.key] = col.lookup ? (await byCode(s, col.lookup, x, col.label.replace(/ code$/, ""))).id : x;
+      }
+      const dr = v.debitMinor || 0, cr = v.creditMinor || 0;
+      if (dr < 0 || cr < 0) throw Error("Debit and credit cannot be negative");
+      if ((dr > 0) === (cr > 0)) throw Error("Enter either a debit or a credit on each row");
+      const acc = await s.get("accounts", v.accountId);
+      if (acc.isActive === false) throw Error(`Account ${acc.code} is inactive`);
+      const ref = String(v.reference);
+      const g = groups.get(ref) || { ref, date: v.date, memo: v.memo, post: v.post !== false, lines: [], rows: [] };
+      if (g.date !== v.date) throw Error(`All rows of ${ref} must have the same posting date`);
+      g.lines.push({ accountId: v.accountId, debitMinor: dr, creditMinor: cr, description: v.description || "", ...(v.costCenterId ? { costCenterId: v.costCenterId } : {}), ...(v.branchId ? { branchId: v.branchId } : {}) });
+      g.rows.push(rowNumber);
+      groups.set(ref, g);
+      results.push({ rowNumber, code: ref, name: `${acc.code} ${acc.name}`, status: "OK", message: "Ready" });
+    } catch (e) {
+      results.push({ rowNumber, code: String(raw.reference || ""), name: String(raw.accountCode || ""), status: "ERROR", message: e.message });
+    }
+  }
+  const mark = (g, status, message) => { for (const r of results.filter((x) => g.rows.includes(x.rowNumber))) { if (status) r.status = status; r.message = message; } };
+  const existing = new Set((await s.all("expenses")).map((x) => x.importRef).filter(Boolean));
+  for (const g of groups.values()) {
+    const dr = g.lines.reduce((n, l) => n + l.debitMinor, 0), cr = g.lines.reduce((n, l) => n + l.creditMinor, 0);
+    if (g.lines.length < 2) mark(g, "ERROR", `${g.ref}: a journal needs at least two rows`);
+    else if (dr !== cr) mark(g, "ERROR", `${g.ref} is out of balance: debits ${(dr / 100).toFixed(2)}, credits ${(cr / 100).toFixed(2)}`);
+    else if (existing.has(g.ref)) mark(g, "ERROR", `${g.ref} was already imported`);
+    else mark(g, null, `Balanced · ${(dr / 100).toFixed(2)}${g.post ? "" : " · draft"}`);
+  }
+  // Each balanced journal is created and posted inside the import transaction, on preview too
+  // (a preview is rolled back), so open periods, approvals and control accounts are checked up front.
+  const created = [], batches = [];
+  const bad = new Set(results.filter((r) => r.status === "ERROR").map((r) => r.code));
+  for (const g of groups.values()) {
+    if (bad.has(g.ref)) continue;
+    try {
+      const draft = await d.journalDraft(s, { date: g.date, memo: g.memo || `Imported journal ${g.ref}`, lines: g.lines });
+      await s.set("expenses", draft.id, { importRef: g.ref });
+      created.push(draft.id);
+      if (g.post) {
+        const posted = await d.postJournalDraft(s, draft.id);
+        const j = await s.get("journals", posted.journalId);
+        batches.push(j.batchNumber);
+        mark(g, null, b.preview !== false ? `Balanced · posts as a GL batch` : `Posted ${j.batchNumber}`);
+      } else mark(g, null, b.preview !== false ? "Balanced · saved as draft" : "Draft journal created");
+    } catch (e) { mark(g, "ERROR", `${g.ref}: ${e.message}`); }
+  }
+  const errors = results.filter((r) => r.status === "ERROR").length;
+  const summary = { kind: b.kind, title: spec.title, total: b.records.length, valid: results.length - errors, errors, journals: groups.size, results };
+  if (b.preview !== false || errors) throw new ImportResult({ preview: true, committed: false, ...summary });
+  const r = await s.add("imports", { kind: b.kind, count: created.length, ids: created, fileName: String(b.fileName || "").slice(0, 200), status: "COMMITTED" });
+  await s.audit("JOURNALS_IMPORTED", r.id, { count: created.length, batches });
+  return { ...r, committed: true, ...summary, batches };
 }
 
 // Opening balances: rows are checked one by one; the GL trial balance becomes
