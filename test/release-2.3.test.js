@@ -85,7 +85,7 @@ test("2.3: clean company from scratch", async () => {
   assert.ok(att.id);
   // company roles with members give access
   const u = await as(A, "/users", { companyId: C, email: "x@acme.test", fullName: "X User", password: "Acme-user-2026-xx", role: "STAFF", permissions: [] });
-  assert.equal(u.accessToThisCompany, false);
+  assert.deepEqual(u.companies, []);
   const role = await as(A, "/data/roles", { companyId: C, code: "X_USER", name: "X user", description: "", permissions: [{ moduleCode: "SALES", canRead: true, canWrite: true }, { moduleCode: "INVENTORY", canRead: true }] });
   await as(A, `/access/roles/${role.id}/members`, { companyId: C, userIds: [u.id] });
   const U = await login("x@acme.test", "Acme-user-2026-xx", "acme");
@@ -104,8 +104,7 @@ test("2.3: clean company from scratch", async () => {
   assert.deepEqual(await as(U3, "/companies"), []);
   // 2.3.1: create a user from the main company who may use ONLY company X
   const only = await as(A, "/users", { companyId: 1, email: "onlyx@acme.test", fullName: "Only X", password: "Acme-user-2026-xx", role: "STAFF", permissions: [], access: [{ companyId: C, roleIds: [role.id] }] });
-  assert.equal(only.accessToThisCompany, false);
-  assert.deepEqual(only.companies, ["X Holdings (Pvt) Ltd"]);
+  assert.deepEqual(only.companies.map((c) => c.name), ["X Holdings (Pvt) Ltd"]);
   const O = await login("onlyx@acme.test", "Acme-user-2026-xx", "acme");
   assert.deepEqual((await as(O, "/companies")).map((c) => c.id), [C]);
   assert.equal((await st(O, "/workspace?companyId=1")).status, 403);

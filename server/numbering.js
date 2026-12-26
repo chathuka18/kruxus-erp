@@ -1,3 +1,5 @@
+import { yearOf, companyOf } from "./fiscal.js";
+import { localDay } from "./values.js";
 // Sequence (numbering) maintenance. Every numbered document type has a sequence
 // record per company: auto or manual numbering, prefix/suffix, padding, editable
 // next number, and the IRD tax-invoice serial format (YYMMM_QQQQ_XXXXX) with
@@ -73,19 +75,20 @@ export async function listSequences(s) {
   const out = [];
   for (const code of Object.keys(SEQUENCES)) {
     const row = saved.find((x) => x.code === code) || { ...(await defaults(s, code)), id: null };
-    out.push({ ...row, preview: format(row, row.nextNumber, new Date().toISOString().slice(0, 10)) });
+    out.push({ ...row, preview: format(row, row.nextNumber, localDay()) });
   }
   return out;
 }
 export function format(seq, n, when) {
   const pad = String(n).padStart(seq.padding || 1, "0");
   if (seq.format === "IRD") {
-    const d = new Date((when || new Date().toISOString().slice(0, 10)) + "T00:00:00Z");
+    const d = new Date((when || localDay()) + "T00:00:00Z");
     return `${String(d.getUTCFullYear()).slice(2)}${M[d.getUTCMonth()]}_${seq.classCode}_${pad}`;
   }
   return `${seq.prefix || ""}${pad}${seq.suffix || ""}`;
 }
-const periodKey = (seq, when) => (seq.reset === "MONTHLY" ? when.slice(0, 7) : seq.reset === "YEARLY" ? when.slice(0, 4) : "");
+// a yearly series restarts with the financial year; tax serials keep the calendar year
+const periodKey = (seq, when, company) => (seq.reset === "MONTHLY" ? when.slice(0, 7) : seq.reset === "YEARLY" ? (company ? String(yearOf(company, when)) : when.slice(0, 4)) : "");
 
 async function load(s, code) {
   if (!SEQUENCES[code]) fail(`Unknown number sequence ${code}`);
@@ -109,9 +112,9 @@ export async function nextNumber(s, code, opts = {}) {
     if (await exists(s, seq, value)) fail(`${value} is already used`, 409);
     return value;
   }
-  const when = String(opts.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const when = String(opts.date || localDay()).slice(0, 10);
   let n = seq.nextNumber || 1;
-  const key = periodKey(seq, when);
+  const key = periodKey(seq, when, seq.reset === "YEARLY" && !TAX.has(code) ? await companyOf(s) : null);
   if (key && seq.period && key !== seq.period) n = 1;
   let value = format(seq, n, when);
   for (let guard = 0; (await exists(s, seq, value)) && guard < 5000; guard++) value = format(seq, ++n, when);
@@ -139,7 +142,7 @@ export async function saveSequence(s, b) {
   if (!Number.isInteger(row.nextNumber) || row.nextNumber < 1) fail("Next number must be a whole number of 1 or more");
   if (row.format === "IRD" && !/^(?=.*\d)[A-Z0-9]{1,15}$/.test(row.classCode))
     fail("IRD classification code (QQQQ): 1–15 letters/digits with at least one digit, e.g. HO01");
-  const preview = format({ ...base, ...row }, row.nextNumber, new Date().toISOString().slice(0, 10));
+  const preview = format({ ...base, ...row }, row.nextNumber, localDay());
   if (preview.length > 40) fail("The formatted number would exceed 40 characters");
   if (row.mode === "AUTO" && (await exists(s, base, preview))) fail(`${preview} is already used. Choose a higher next number.`, 409);
   const saved = current ? await s.set("sequences", current.id, row) : await s.add("sequences", { ...base, ...row });

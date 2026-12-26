@@ -110,6 +110,7 @@ test("live month-end exercise clears every check and locks November", async () =
   assert.equal(out.after.tb.balanced, true);
   assert.ok(me.checks.every((c) => c.status === "OK"), "all month-end checks OK");
   const nov = ws.periods.find((p) => p.code === "2026-11");
+  await api.call(token, "post", `/actions/periods/${ws.periods.find((p) => p.code === "2026-01-10").id}/close`, { companyId: C });
   await api.call(token, "post", `/actions/periods/${nov.id}/close`, { companyId: C });
   const late = await out.tokens.finance.save("documents", { kind: "AR_INVOICE", partyId: out.cus.super.id, date: "2026-11-30", dueDate: "2026-12-30", warehouseId: out.stores.FG, lines: [{ itemId: it.cp250.id, quantity: "1", unitPriceMinor: 60000 }] }).then((d) => out.tokens.finance.act("documents", d.id, "post")).then(() => "accepted", (e) => e.status + " " + e.message.slice(-90));
   assert.notEqual(late, "accepted", "back-dated invoice into a closed November must be refused");

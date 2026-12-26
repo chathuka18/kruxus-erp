@@ -15,6 +15,7 @@ export const ACCOUNT_ROLES = [
   ["6000", "Default expense (bill lines without an account)", "Purchasing & payables", true],
   ["2100", "Output VAT (default for new tax codes)", "Tax"],
   ["1300", "Input VAT (default for new tax codes)", "Tax"],
+  ["2110", "VAT payable (returns filed)", "Tax"],
   ["2350", "Withholding tax payable", "Tax"],
   ["2360", "SSCL payable", "Tax"],
   ["6720", "SSCL levy expense", "Tax"],
@@ -28,7 +29,9 @@ export const ACCOUNT_ROLES = [
   ["3000", "Owner's capital / equity (opening stock offset)", "General ledger"],
   ["3100", "Retained earnings (year-end close)", "General ledger", true],
   ["3900", "Opening balance clearing", "General ledger"],
-  ["1450", "Work in progress (repairs / production)", "Service & production"],
+  ["1450", "Work in progress (repairs)", "Service & production"],
+  ["1240", "Work in progress (production orders)", "Service & production"],
+  ["6300", "Production labour and overheads absorbed", "Service & production"],
   ["2400", "Labour accrual (repairs)", "Service & production"],
   ["4200", "Project revenue", "Projects"],
   ["1460", "Employee advances (projects)", "Projects"],
@@ -37,7 +40,7 @@ export const ACCOUNT_ROLES = [
   ["6320", "Labour payroll clearing (projects)", "Projects"],
 ];
 const LABEL = new Map(ACCOUNT_ROLES.map(([k, l]) => [k, l]));
-const FALLBACK = { 1210: "1200", 1220: "1200", 1230: "1200", 1250: "1200" };
+const FALLBACK = { 1210: "1200", 1220: "1200", 1230: "1200", 1250: "1200", 1240: "1450" };
 
 // The account for a role, or null. Mapping first, then the template code.
 export async function find(s, key) {

@@ -60,7 +60,7 @@ function useDash(company: Row, kind: string, asOf: string, refresh: any) {
   return { d, error };
 }
 
-export function ManagementDashboard({ company, refresh, canReport }: { company: Row; refresh: any; canReport: boolean }) {
+export function ManagementDashboard({ company, refresh, canReport, head }: { company: Row; refresh: any; canReport: boolean; head?: (kpis: Row, asOf: string) => React.ReactNode }) {
   const [asOf, setAsOf] = useState(day());
   const { d, error } = useDash(company, "management", asOf, refresh);
   const c = company.baseCurrency;
@@ -70,13 +70,9 @@ export function ManagementDashboard({ company, refresh, canReport }: { company: 
       <div className="dash-toolbar"><label>As of<input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label><a className="btn secondary" href="#statements">Financial statements</a><a className="btn secondary" href="#stock-dashboard">Stock dashboard</a><a className="btn secondary" href="#month-end">Month-end close</a></div>
       {error && <p className="error">{error}</p>}
       {!d ? <p role="status">Loading dashboard…</p> : <>
+        {head?.(d.kpis, d.asOf)}
         <div className="kpi-grid">
           <Tile label="Today's sales" value={money(d.kpis.todaySalesMinor, c)} sub={`Gross profit ${money(d.kpis.todayGrossProfitMinor, c)}`} href="#ar-invoices" />
-          <Tile label="Month-to-date sales" value={money(d.kpis.mtdSalesMinor, c)} sub={`GP ${money(d.kpis.mtdGrossProfitMinor, c)} · ${d.kpis.mtdMarginPct}%`} href="#statements" />
-          <Tile label="Receivables" value={money(d.kpis.receivablesMinor, c)} sub={`${d.kpis.overdueCount} overdue · ${money(d.kpis.overdueMinor, c)}`} tone={d.kpis.overdueMinor > 0 ? "warn" : undefined} href="#erp-reports?d=customerAgeing" />
-          <Tile label="Payables" value={money(d.kpis.payablesMinor, c)} sub={`Due in 7 days ${money(d.kpis.payablesDue7Minor, c)}`} href="#ap-payments" />
-          <Tile label="Cash and bank" value={money(d.kpis.cashMinor, c)} href="#bank-recon" />
-          <Tile label="Stock value" value={money(d.kpis.stockValueMinor, c)} href="#stock-dashboard" />
           <Tile label="FG older than 60 days" value={money(d.kpis.fgOver60Minor, c)} sub={`${d.kpis.fgOver60Batches} batch(es)`} tone={d.kpis.fgOver60Minor > 0 ? "warn" : "good"} href="#erp-reports?d=fgAgeing" />
           <Tile label="Wastage this month" value={d.kpis.wastagePct == null ? "–" : d.kpis.wastagePct + "%"} sub={`${d.kpis.batchesClosed} batch(es) closed`} href="#erp-reports?d=wastageSummary" />
           <Tile label="Invoiced, not dispatched" value={String(d.kpis.notDispatchedCount)} sub={money(d.kpis.notDispatchedMinor, c)} tone={d.kpis.notDispatchedCount ? "warn" : "good"} href="#dispatches" />

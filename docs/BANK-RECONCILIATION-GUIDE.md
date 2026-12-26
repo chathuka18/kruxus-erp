@@ -1,3 +1,5 @@
+> **From 2.6** the everyday screen is described in [RELEASE-2.6.md](RELEASE-2.6.md). This guide describes the detailed matching screen (Cash management › Detailed matching). Sections 5 and 6 are replaced by 2.6: receipts and payments need one optional Reference, and statement columns are found automatically.
+
 # KRUXUS 1.5 — bank reconciliation guide
 
 This release adds all four bank-reconciliation phases to the MERN application. It retains the orange workspace UI and existing financial records. Read BANK-SPEC-COVERAGE.md for boundaries before using client records.

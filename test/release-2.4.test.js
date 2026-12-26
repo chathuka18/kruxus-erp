@@ -1,4 +1,4 @@
-// KRUXUS 2.4: GL batches by module, two-way source links, journal import,
+// KRUXUS 2.5: GL batches by module, two-way source links, journal import,
 // the posted-entries register and the data-driven segment dashboards.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";

@@ -5,7 +5,7 @@ import {
 import * as d from "./domain.js";
 import * as e from "./enterprise.js";
 import { fail } from "./db.js";
-import { date, num, text, hash, version } from "./values.js";
+import { date, num, text, hash, version, localDay } from "./values.js";
 import {
   parseStatement,
   normalizedLine,
@@ -55,6 +55,14 @@ async function unlocked(s, bank, when) {
   await assertUnlocked(s, bank.glAccountId, when);
 }
 const active = (m) => m.status === "ACTIVE";
+// A name as banks shorten it: without (Pvt), Ltd, PLC and punctuation
+export const plainName = (v) => String(v || "").toUpperCase().replace(/\(?\b(PVT|PRIVATE)\b\)?/g, " ").replace(/\b(LTD|LIMITED|PLC|COMPANY|CO|THE)\b/g, " ").replace(/[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+const NOISE = new Set("JAN FEB MAR APR MAY JUN JUL AUG SEP SEPT OCT NOV DEC JANUARY FEBRUARY MARCH APRIL JUNE JULY AUGUST SEPTEMBER OCTOBER NOVEMBER DECEMBER REF NO DATE ON DT LKR RS THE OF FOR".split(" "));
+// What is constant in the bank's text from month to month: "LEDGER FEE NOV 2026 00123" → "LEDGER FEE"
+export const signature = (l) => {
+  const w = String(l.description || "").toUpperCase().replace(/[^A-Z0-9& ]+/g, " ").split(" ").filter((x) => x && !/\d/.test(x) && x.length > 1 && !NOISE.has(x)).slice(0, 6);
+  return w.length ? (signed(l) > 0 ? "+" : "-") + w.join(" ") : "";
+};
 export async function bankItems(
   s,
   bank,
@@ -87,6 +95,7 @@ export async function bankItems(
         (m) =>
           active(m) &&
           m.erpItems.some((x) => x.key === key) &&
+          (!asOf || !m.clearedOn || m.clearedOn <= asOf) &&
           (!asOf ||
             m.bankLineIds.every(
               (id) => bankLines.find((x) => x.id === id)?.date <= asOf,
@@ -101,7 +110,7 @@ export async function bankItems(
       );
       if (
         !includeMatched &&
-        (match || legacy || ref?.recon_id || j.excludeFromMatching)
+        (match || legacy || ref?.recon_id || j.excludeFromMatching || (j.offsetDate && (!asOf || j.offsetDate <= asOf)))
       )
         return;
       result.push({
@@ -118,6 +127,7 @@ export async function bankItems(
         partyId: ref?.partyId || null,
         sourceType: j.sourceType,
         sourceId: j.sourceId,
+        transfer: j.lines.length === 2 && refs.filter((r) => r.journalId === j.id).length === 2,
         number: ref?.documentNumber || `JRN-${j.id}`,
         description: l.description || j.memo,
         matched: !!(match || legacy),
@@ -147,6 +157,10 @@ export async function candidates(s, line, bank, pool, context) {
   const items = pool || (await bankItems(s, bank)),
     refs = extractReferences(line, bank.referencePatterns || []),
     narrative = (line.description || "").toUpperCase(),
+    packed = normalizeReference(`${line.reference || ""} ${line.description || ""}`),
+    sig = signature(line),
+    // the reference, cheque or document number may stand anywhere in the bank's text
+    inText = (v) => !!v && v.length >= 6 && /\d/.test(v) && packed.includes(v),
     tol = bank.amountToleranceMinor || 0;
   const parties = context?.parties || [
       ...(await s.all("customers")),
@@ -169,12 +183,13 @@ export async function candidates(s, line, bank, pool, context) {
         item.paymentMethod === "CHEQUE"
           ? delta >= 0 && delta <= window
           : Math.abs(delta) <= window;
-    const exactRef = item.bank_ref_norm && refs.includes(item.bank_ref_norm),
+    const exactRef = item.bank_ref_norm && (refs.includes(item.bank_ref_norm) || (item.paymentMethod !== "CHEQUE" && (inText(item.bank_ref_norm) || inText(normalizeReference(item.number))))),
       exactAmount = signed(line) === item.amountMinor,
       amountDelta = Math.abs(signed(line) - item.amountMinor),
       party = parties.find((x) => x.id === item.partyId),
       aliases = [
         party?.name,
+        ...(plainName(party?.name).length >= 4 ? [plainName(party.name)] : []),
         party?.bankAccountNumber,
         ...(party?.bankPayerNames || "").split(";"),
       ].filter(Boolean);
@@ -185,7 +200,9 @@ export async function candidates(s, line, bank, pool, context) {
           r.ruleType === "NARRATIVE_KEYWORD" &&
           r.counterpartyId === item.partyId &&
           narrative.includes(r.keyword.toUpperCase()),
-      );
+      ) ||
+      (["FUND_TRANSFER", "BANK_TRANSACTION"].includes(item.sourceType) && item.transfer && /\b(TRF|TFR|TRANSFER|OWN|INTERNAL|SWEEP)\b|\d{8,}/.test(narrative)) ||
+      (!!item.partyId && !!sig && rules.some((r) => r.ruleType === "LEARNED" && r.counterpartyId === item.partyId && r.signature === sig));
     let score = 0,
       tier = 0,
       reason = "";
@@ -197,7 +214,7 @@ export async function candidates(s, line, bank, pool, context) {
       item.chequeNumber &&
       delta >= 0 &&
       exactAmount &&
-      refs.includes(normalizeReference(item.chequeNumber))
+      (refs.includes(normalizeReference(item.chequeNumber)) || new RegExp(`(^|\\D)0*${normalizeReference(item.chequeNumber)}(\\D|$)`).test(`${line.reference || ""} ${narrative}`))
     ) {
       score = 98;
       tier = 2;
@@ -216,6 +233,11 @@ export async function candidates(s, line, bank, pool, context) {
       reason = nameHit
         ? "Amount/date and counterparty name"
         : "Amount/date only";
+    }
+    if (!score && exactRef && exactAmount && Math.abs(delta) <= 60) {
+      score = 88;
+      tier = 9;
+      reason = `Reference and amount agree; dates are ${Math.abs(delta)} days apart`;
     }
     let similarity = 0;
     for (const ref of refs) {
@@ -287,23 +309,25 @@ export async function candidates(s, line, bank, pool, context) {
     .slice(0, 30);
 }
 function subsets(items, target) {
-  const found = [],
-    deadline = Date.now() + 1800;
+  // largest first, with what is still available known at each step, so hopeless branches stop at once;
+  // a fixed number of steps keeps the answer the same on a fast and a slow server
+  const found = [], sorted = [...items].sort((a, b) => Math.abs(b.amountMinor) - Math.abs(a.amountMinor)), want = Math.abs(target), rest = Array(sorted.length + 1).fill(0);
+  for (let i = sorted.length - 1; i >= 0; i--) rest[i] = rest[i + 1] + Math.abs(sorted[i].amountMinor);
+  let steps = 0;
   function walk(i, total, group) {
-    if (Date.now() > deadline || found.length >= 8) return;
-    if (total === target && group.length > 1) {
-      found.push([...group]);
-      return;
-    }
-    if (i >= items.length || Math.abs(total) > Math.abs(target)) return;
-    walk(i + 1, total + items[i].amountMinor, [...group, items[i]]);
+    if (++steps > 40000 || found.length >= 8) return;
+    if (total === want) { if (group.length > 1) found.push([...group]); return; }
+    if (i >= sorted.length || total > want || total + rest[i] < want) return;
+    walk(i + 1, total + Math.abs(sorted[i].amountMinor), [...group, sorted[i]]);
     walk(i + 1, total, group);
   }
   walk(0, 0, []);
   return found;
 }
 export class MatchingEngine {
-  static async run(s, bankAccountId) {
+  // level: CAREFUL = reference or cheque number only · STANDARD = also amount with a known name ·
+  // FULL = also an amount that fits one entry only. Anything with a second candidate is left to the user.
+  static async run(s, bankAccountId, level = "CAREFUL") {
     const bank = await s.get("bankAccounts", bankAccountId),
       lines = (await s.all("bankLines", { bankAccountId })).filter(
         (l) =>
@@ -311,6 +335,7 @@ export class MatchingEngine {
       );
     let matched = 0,
       suggested = 0;
+    if (!lines.length) return { matched: 0, suggested: 0, unmatched: 0 };
     const plans = [];
     let pool = await bankItems(s, bank);
     const context = {
@@ -332,11 +357,14 @@ export class MatchingEngine {
           top &&
           options.filter((o) => o.score === top.score && o.tier === top.tier)
             .length > 1;
+      const single = top && top.erpItems.length === 1 && !top.differenceMinor && options.filter((o) => o.erpItems.length === 1 && !o.differenceMinor).length === 1,
+        byLevel = single && ((level !== "CAREFUL" && [7, 9].includes(top.tier) && top.erpItems[0].amountMinor === signed(line)) || (level === "FULL" && top.tier === 8));
       const auto =
         top &&
         !ties &&
-        top.score >= (bank.autoConfirmScore ?? 90) &&
-        [1, 2, 3, 5].includes(top.tier) &&
+        !line.autoExcluded &&
+        (byLevel || (top.score >= (bank.autoConfirmScore ?? 90) &&
+        [1, 2, 3, 5].includes(top.tier))) &&
         top.erpItems.every((i) => claims.get(i.key) === 1) &&
         top.erpItems.every((i) => pool.some((p) => p.key === i.key));
       if (auto) {
@@ -350,6 +378,7 @@ export class MatchingEngine {
             score: top.score,
             ruleId: top.tier,
             differenceAccountId: bank.chargesAccountId,
+            why: top.reason,
           },
           pool,
         );
@@ -358,16 +387,16 @@ export class MatchingEngine {
         );
         matched++;
       } else {
-        await s.set("bankLines", line.id, {
-          status: options.length ? "SUGGESTED" : "UNMATCHED",
-          suggestions: options,
-        });
+        const status = options.length ? "SUGGESTED" : "UNMATCHED";
+        if (status !== line.status || JSON.stringify(options) !== JSON.stringify(line.suggestions || []))
+          await s.collection("bankLines").updateOne({ companyId: s.companyId, id: line.id }, { $set: { status, suggestions: options }, $inc: { version: 1 } }, { session: s.session });
         if (options.length) suggested++;
       }
     }
     // Split clearing: several statement lines can propose one still-open ERP item.
+    const waiting = pool.length ? await s.all("bankLines", { bankAccountId }) : [];
     for (const item of pool) {
-      const open = (await s.all("bankLines", { bankAccountId }))
+      const open = waiting
         .filter(
           (l) =>
             ["UNMATCHED", "SUGGESTED"].includes(l.status) &&
@@ -476,7 +505,7 @@ export async function match(s, b, trustedPool) {
         },
       ],
       "BANK_MATCH_ADJUSTMENT",
-      await s.id(),
+      lines[0].id,
     );
     s.bankReferenceInput = prior;
     adjustmentJournalId = j.id;
@@ -504,6 +533,7 @@ export async function match(s, b, trustedPool) {
           ? "ONE_TO_MANY"
           : "ONE_TO_ONE",
     method: b.method || "MANUAL",
+    why: b.why || null,
     score: b.score || 100,
     ruleId: b.ruleId || null,
     status: "ACTIVE",
@@ -605,6 +635,7 @@ export async function previewImport(s, b) {
       : null;
   const r = await s.add("bankStatementImports", {
     ...parsed,
+    ...(b.keep || {}),
     bankAccountId: bank.id,
     status: "PREVIEW",
     warning,
@@ -618,6 +649,7 @@ export async function previewImport(s, b) {
   return {
     ...r,
     originalBase64: undefined,
+    ...(b.keep ? { originalBase64: undefined } : {}),
     lines: r.lines.slice(0, 20),
     totalLines: r.lines.length,
     duplicates: r.lines.filter((l) =>
@@ -634,27 +666,21 @@ export async function confirmImport(s, id, b) {
   if (r.errors.length && !b.acceptValidRows)
     fail("Review row errors and explicitly choose to import valid rows");
   const bank = await s.get("bankAccounts", r.bankAccountId);
-  let imported = 0,
-    duplicates = 0;
-  for (const l of r.lines) {
-    await unlocked(s, bank, l.date);
-    if (
-      (await s.all("bankLines", { bankAccountId: bank.id })).some(
-        (p) => (p.line_hash || p.fingerprint) === l.line_hash,
-      )
-    ) {
-      duplicates++;
-      continue;
-    }
-    await s.add("bankLines", { ...l, importId: id });
-    imported++;
+  const known = new Set((await s.all("bankLines", { bankAccountId: bank.id })).filter((p) => p.status !== "DELETED").map((p) => p.line_hash || p.fingerprint)),
+    fresh = r.lines.filter((l) => !known.has(l.line_hash)),
+    duplicates = r.lines.length - fresh.length,
+    imported = fresh.length;
+  if (fresh.length) {
+    await unlocked(s, bank, fresh.map((l) => l.date).sort()[0]);
+    await s.addMany("bankLines", fresh.map((l) => ({ ...l, importId: id })));
   }
-  await s.set("bankAccounts", bank.id, {
-    columnMapping: r.mapping,
-    statementFormat: r.format,
-  });
-  const result = await MatchingEngine.run(s, bank.id);
-  await autoRules(s, bank.id);
+  if (!b.auto)
+    await s.set("bankAccounts", bank.id, {
+      columnMapping: r.mapping,
+      statementFormat: r.format,
+    });
+  const result = b.auto ? await b.auto(s, bank.id) : await MatchingEngine.run(s, bank.id);
+  if (!b.auto) await autoRules(s, bank.id);
   const summary = {
     importId: id,
     imported,
@@ -684,7 +710,7 @@ export async function undoImport(s, id, b) {
   const bank = await s.get("bankAccounts", r.bankAccountId);
   for (const l of lines) {
     await unlocked(s, bank, l.date);
-    await s.set("bankLines", l.id, { status: "DELETED" });
+    await s.set("bankLines", l.id, { status: "DELETED", line_hash: null, fingerprint: null });
   }
   await audit(
     s,
@@ -802,17 +828,7 @@ export async function saveRule(s, b) {
     const patterns = [...new Set(remaining)];
     await s.set("bankAccounts", bank.id, { referencePatterns: patterns });
   }
-  if (body.ruleType === "NARRATIVE_KEYWORD" && body.counterpartyId) {
-    const party = await s.get(body.counterpartyType, body.counterpartyId);
-    await s.set(body.counterpartyType, party.id, {
-      bankPayerNames: [
-        ...new Set([
-          ...(party.bankPayerNames || "").split(";").filter(Boolean),
-          body.keyword,
-        ]),
-      ].join(";"),
-    });
-  }
+  if (body.ruleType === "NARRATIVE_KEYWORD" && body.counterpartyId) await s.get(body.counterpartyType, body.counterpartyId);
   await audit(s, "BANK_RULE_SAVED", r.id, old, r, b.reason);
   return r;
 }
@@ -828,7 +844,10 @@ export async function createEntry(s, lineId, b) {
     baseAmount = currencyConvert(Math.abs(signed(line)), fx.rate8),
     beforeJournalIds = new Set((await s.all("journals")).map((j) => j.id)),
     prior = s.bankReferenceInput;
-  const ref = line.reference || line.extracted_refs?.[0] || `STMT-${line.id}`;
+  let ref = line.reference || line.extracted_refs?.[0] || `STMT-${line.id}`;
+  // the bank may use one text, such as "FEE", every month: then the line number makes it unique
+  const norm = normalizeReference(ref);
+  if (!norm || (await s.all("bankReferences", { glAccountId: bank.glAccountId, bank_ref_norm: norm })).some((r) => r.status !== "REVERSED" && r.amountMinor === Math.abs(amount) && Math.abs(dayDiff(r.date, line.date)) <= 90)) ref = `STMT-${line.id}`;
   s.bankReferenceInput = {
     ...b,
     bankRef: ref,
@@ -886,23 +905,9 @@ export async function createEntry(s, lineId, b) {
       original.totalMinor !== -amount
     )
       fail("Select the original receipt for the full returned amount");
-    const refs = await s.all("bankReferences", {
-      journalId: original.journalId,
-    });
-    if (refs.some((r) => r.recon_id))
-      fail("Reopen reconciliation before reversing this receipt");
-    for (const m of await s.all("bankMatches"))
-      if (
-        active(m) &&
-        m.erpItems.some((i) => i.journalId === original.journalId)
-      )
-        await unmatch(s, m.id, {
-          reason: b.reason || "Returned customer cheque",
-        });
-    result = await d.reverseSettlement(s, original.id, {
-      date: line.date,
-      reason: text(b.reason, "Return reason", 1000),
-    });
+    s.bankReturn = original.id;
+    result = await d.reverseSettlement(s, original.id, { date: line.date, reason: text(b.reason, "Return reason", 1000) });
+    s.bankReturn = null;
   } else {
     let target =
       b.glAccountId ||
@@ -944,8 +949,8 @@ export async function createEntry(s, lineId, b) {
     ];
     let net = baseAmount;
     if (b.taxCode) {
-      if (!["CHARGE", "INTEREST"].includes(b.type))
-        fail("Tax quick posting only applies to charges/interest");
+      if (!["CHARGE", "INTEREST", "OTHER"].includes(b.type))
+        fail("Tax applies to charges, interest and other entries only");
       const tax = await d.active(s, "taxRates", Number(b.taxCode));
       const taxAmount = Math.round(
         (baseAmount * tax.rateBasisPoints) / (10000 + tax.rateBasisPoints),
@@ -969,7 +974,7 @@ export async function createEntry(s, lineId, b) {
       `${b.type}: ${line.description}`,
       postingLines,
       "BANK_LINE_ENTRY",
-      await s.id(),
+      line.id,
     );
     if (b.type === "SUSPENSE")
       await s.set("bankLines", line.id, {
@@ -987,7 +992,8 @@ export async function createEntry(s, lineId, b) {
     bankAccountId: bank.id,
     bankLineIds: [line.id],
     erpItems: items,
-    method: "CREATED_FROM_LINE",
+    method: b.method || "CREATED_FROM_LINE",
+    why: b.why,
     reason: b.reason,
   });
   await audit(
@@ -1039,6 +1045,7 @@ export async function resolveSuspense(s, id, b) {
   await s.set("bankLines", id, {
     unidentified: false,
     resolvedJournalId: j.id,
+    resolution: { date: b.date, allocations: alloc.map((a) => ({ documentId: Number(a.documentId), amountMinor: Number(a.amountMinor) })) },
     partyId: p.id,
   });
   await audit(
@@ -1051,7 +1058,7 @@ export async function resolveSuspense(s, id, b) {
   );
   return j;
 }
-export async function workspace(s, bankAccountId, from, to) {
+export async function workspace(s, bankAccountId, from, to, { light = false } = {}) {
   date(from);
   date(to);
   if (from > to) fail("Invalid statement period");
@@ -1130,8 +1137,8 @@ export async function workspace(s, bankAccountId, from, to) {
     })),
     rules: await s.all("bankMatchRules", { bankAccountId }),
     unidentified: allLines.filter((l) => l.unidentified),
-    legacyMissing: await missingReferences(s),
-    audit:(await s.all('audit')).filter(a=>/^(BANK_|RECON_|SUSPENSE_|LEGACY_BANK_|DRAFT_BANK_)/.test(a.action)).map(a=>({...a,before:sanitizeAudit(a.before),after:sanitizeAudit(a.after)})),
+    legacyMissing: light ? [] : await missingReferences(s),
+    audit:light?[]:(await s.all('audit')).filter(a=>/^(BANK_|RECON_|SUSPENSE_|LEGACY_BANK_|DRAFT_BANK_)/.test(a.action)).map(a=>({...a,before:sanitizeAudit(a.before),after:sanitizeAudit(a.after)})),
   };
 }
 export async function startSession(s, b) {
@@ -1221,7 +1228,7 @@ export async function sessionAction(s, id, action, b) {
       return next;
     }
     requireFinanceManager(s);
-    if ([r.preparedBy, r.submittedBy].includes(s.userId))
+    if (bank.automation?.approval !== "ONE_PERSON" && [r.preparedBy, r.submittedBy].includes(s.userId))
       fail("The preparer cannot approve their own reconciliation", 403);
     const currentHash = hash({
       ...w.balance,
@@ -1389,6 +1396,7 @@ export async function actSuggestion(s, lineId, b) {
     bankLineIds: choice.bankLineIds || [lineId],
     erpItems: choice.erpItems,
     method: "SUGGESTED_ACCEPTED",
+    why: b.why || choice.reason,
     score: choice.score,
     ruleId: choice.tier,
   });
@@ -1443,7 +1451,7 @@ export async function bulkAccept(s, b) {
 }
 export async function reports(s, b) {
   const bank = await s.get("bankAccounts", b.bankAccountId),
-    asOf = date(b.to || new Date().toISOString().slice(0, 10));
+    asOf = date(b.to || localDay());
   if (b.kind === "statement") {
     const r = await s.get("bankReconSessions", b.reconciliationId);
     if (r.bankAccountId !== bank.id) fail("Wrong bank");
@@ -1512,7 +1520,7 @@ export async function reports(s, b) {
           ),
           auto = rows.filter(
             (l) =>
-              l.matchMethod === "AUTO" &&
+              ["AUTO", "AUTO_POSTED"].includes(l.matchMethod) &&
               ["MATCHED", "RECONCILED"].includes(l.status),
           ).length;
         return {
@@ -1526,33 +1534,6 @@ export async function reports(s, b) {
   }
   fail("Unknown bank report");
 }
-export async function nightly(s) {
-  const summaries = [];
-  for (const bank of await s.all("bankAccounts")) {
-    if (bank.isActive === false) continue;
-    const result = await MatchingEngine.run(s, bank.id);
-    const today = new Date().toISOString().slice(0, 10),
-      old = (await s.all("bankLines", { bankAccountId: bank.id })).filter(
-        (l) =>
-          ["UNMATCHED", "SUGGESTED"].includes(l.status) &&
-          dayDiff(today, l.date) > 7,
-      ).length;
-    await s.add("bankNotifications", {
-      bankAccountId: bank.id,
-      date: today,
-      unmatchedOlderThan7Days: old,
-      status: "PENDING",
-      ...result,
-    });
-    summaries.push({
-      bankAccountId: bank.id,
-      ...result,
-      unmatchedOlderThan7Days: old,
-    });
-  }
-  return summaries;
-}
-
 export async function learnRule(s, b) {
   const m = await s.get("bankMatches", b.matchId);
   if (m.method === "AUTO") fail("Choose a manually reviewed match");

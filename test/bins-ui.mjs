@@ -64,7 +64,7 @@ try {
   const go = async (hash) => { await page.evaluate((h) => (location.hash = h), hash); await page.waitForTimeout(900); };
   await page.reload(); await page.waitForTimeout(2500);
   await go("bins"); await page.screenshot({ path: out + "/b22-01-bins.png" });
-  await go("bin-stock"); await page.getByLabel("Serial or lot").fill("DL5540"); await page.getByRole("button", { name: "Find" }).click(); await page.waitForTimeout(800);
+  await go("bin-stock"); await page.getByLabel("Serial or lot").fill("DL5540"); await page.getByRole("button", { name: "Find", exact: true }).click(); await page.waitForTimeout(800);
   await page.screenshot({ path: out + "/b22-02-where.png" });
   await go("bin-move"); await page.getByRole("button", { name: /New|Bin move/ }).first().click().catch(() => {}); await page.waitForTimeout(600);
   await page.screenshot({ path: out + "/b22-03-binmove.png" });

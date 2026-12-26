@@ -1,3 +1,4 @@
+import { Sel } from "./Lookup";
 import React, { useEffect, useState } from "react";
 import { api, Row, money, day, minor, excel } from "./client";
 import { DataGrid } from "./Grid";
@@ -303,7 +304,7 @@ export function BankReconciliation({
   ) => (
     <label>
       {label}
-      <select
+      <Sel kind="accounts"
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -314,7 +315,7 @@ export function BankReconciliation({
             {a.code} - {a.name}
           </option>
         ))}
-      </select>
+      </Sel>
     </label>
   );
   return (
@@ -322,7 +323,7 @@ export function BankReconciliation({
       <div className="bank-recon-header">
         <label>
           Bank account
-          <select
+          <Sel kind="bankAccounts"
             aria-label="Reconciliation bank"
             value={bankId}
             onChange={(e) => setBankId(Number(e.target.value))}
@@ -333,7 +334,7 @@ export function BankReconciliation({
                 {b.code} - {b.name}
               </option>
             ))}
-          </select>
+          </Sel>
         </label>
         <label>
           Period from
@@ -1021,7 +1022,7 @@ export function BankReconciliation({
               </p>
               <div className="form-grid">
                 {[
-                  ["currencyCode", "Bank currency (e.g. LKR)"],
+                  ["currencyCode", "Bank currency"],
                   ["amountTolerance", "Amount tolerance (currency units)"],
                   ["dateWindowDays", "Transfer window days"],
                   ["chequeWindowDays", "Cheque window days"],
@@ -1186,7 +1187,7 @@ export function BankReconciliation({
                 )}
                 <label>
                   Tax code
-                  <select
+                  <Sel kind="taxRates"
                     value={rule.taxCode || ""}
                     onChange={(e) =>
                       setRule({
@@ -1201,7 +1202,7 @@ export function BankReconciliation({
                         {t.name}
                       </option>
                     ))}
-                  </select>
+                  </Sel>
                 </label>
                 <label>
                   Quick entry type
@@ -1634,7 +1635,7 @@ export function BankReconciliation({
                 {entry.type === "TRANSFER" && (
                   <label>
                     Other bank
-                    <select
+                    <Sel kind="bankAccounts"
                       value={otherBank}
                       onChange={(e) => setOtherBank(e.target.value)}
                     >
@@ -1646,7 +1647,7 @@ export function BankReconciliation({
                             {b.name}
                           </option>
                         ))}
-                    </select>
+                    </Sel>
                   </label>
                 )}
                 {entry.type === "RETURNED" && (

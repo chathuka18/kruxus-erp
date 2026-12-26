@@ -1,5 +1,8 @@
 // KRUXUS 1.9 screens: attachments, Excel/CSV master import, fixed-asset
 // processes and reports, AR write-off, ageing and subledger-to-GL checks.
+import { PeriodMonth, periodCode } from "./Fiscal";
+import { confirmAsk } from "./ask";
+import { Sel } from "./Lookup";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ExcelJS from "exceljs";
 import { api, day, money, Row } from "./client";
@@ -59,7 +62,7 @@ export function Attachments({ kind, id, company, canWrite }: { kind: string; id:
     } catch (e: any) { setErr(e.message); }
   }
   async function remove(r: Row) {
-    if (!window.confirm(`Remove ${r.fileName}? The removal is kept in the audit history.`)) return;
+    if (!(await confirmAsk(`Remove ${r.fileName}?`, "", "Remove", true))) return;
     try { await api(`/attachments/${r.id}/remove`, { companyId: company.id }); await load(); } catch (e: any) { setErr(e.message); }
   }
   return (
@@ -270,9 +273,8 @@ export function DepreciationRun({ company, data, perform }: { company: Row; data
   return (
     <div>
       <div className="card form-grid">
-        <label>Period (month)<input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></label>
-        <label>Asset class<select value={classId} onChange={(e) => setClassId(e.target.value)}><option value="">All classes</option>{(data.assetCategories || []).map((c: Row) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</select></label>
-        <p className="muted">Straight-line (or reducing balance) per asset; the first month is prorated by days from the in-service date. Missed months are caught up. One journal is posted for the run.</p>
+        <PeriodMonth company={company} value={period} onChange={(m) => m && setPeriod(m)} />
+        <label>Asset class<Sel kind="assetCategories" value={classId} onChange={(e) => setClassId(e.target.value)}><option value="">All classes</option>{(data.assetCategories || []).map((c: Row) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</Sel></label>
       </div>
       {err && <p className="error" role="alert">{err}</p>}
       {prev && (
@@ -317,7 +319,7 @@ export function ConvertPurchases({ company, data, perform }: { company: Row; dat
           <tbody>{rows.map((r) => { const e = edit[key(r)] || {}; return (
             <tr key={key(r)}>
               <td>{r.date}</td><td>{r.memo}<br /><small className="muted">{r.description}</small></td><td className="num">{money(r.remainingMinor, company.baseCurrency)}</td>
-              <td><select value={e.categoryId || r.classIds?.[0] || ""} onChange={(x) => set(r, { categoryId: x.target.value })}>{classes.filter((c) => !r.classIds?.length || r.classIds.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</select></td>
+              <td><Sel kind="assetCategories" value={e.categoryId || r.classIds?.[0] || ""} onChange={(x) => set(r, { categoryId: x.target.value })}>{classes.filter((c) => !r.classIds?.length || r.classIds.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</Sel></td>
               <td><input value={e.name ?? (r.description || "")} onChange={(x) => set(r, { name: x.target.value })} aria-label="Asset description" /></td>
               <td><input inputMode="decimal" placeholder={(r.remainingMinor / 100).toFixed(2)} value={e.cost || ""} onChange={(x) => set(r, { cost: x.target.value })} aria-label="Cost" /></td>
               <td><input value={e.location || ""} onChange={(x) => set(r, { location: x.target.value })} aria-label="Location" /></td>
@@ -358,7 +360,7 @@ export function WriteOff({ company, data, perform }: { company: Row; data: Row; 
       <div className="card form-grid">
         <label>Write off balances up to<input inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
         <label>Date<input type="date" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
-        <label>Write-off / provision account<select value={accountId} onChange={(e) => setAccountId(e.target.value)}><option value="">Choose…</option>{(data.accounts || []).filter((a: Row) => ["EXPENSE", "ASSET"].includes(a.accountType)).map((a: Row) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</select></label>
+        <label>Write-off / provision account<Sel kind="accounts" value={accountId} onChange={(e) => setAccountId(e.target.value)}><option value="">Choose…</option>{(data.accounts || []).filter((a: Row) => ["EXPENSE", "ASSET"].includes(a.accountType)).map((a: Row) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</Sel></label>
         <label>Board approval / reason<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Board minute or reason" /></label>
         <p className="muted">Only customers with <em>Allow write-off</em> ticked on their profile are listed. Posts Dr write-off account / Cr receivables and closes the invoice balance.</p>
       </div>
@@ -382,10 +384,9 @@ export function Ageing({ company, side }: { company: Row; side: "AR" | "AP" }) {
       <div className="card form-grid">
         <label>Age as of<input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
         <label>Bracket limits (days overdue)<input value={brackets} onChange={(e) => setBrackets(e.target.value)} /></label>
-        <p className="muted">By due date. Default gives seven brackets: Current, 1–30, 31–60, 61–90, 91–180, 181–365 and over 365. Unapplied credits and prepayments are shown separately.</p>
       </div>
       {err && <p className="error" role="alert">{err}</p>}
-      <DataGrid key={asOf + brackets} rows={rows} name={side === "AR" ? "AR ageing" : "AP ageing"} company={company}
+      <DataGrid key={asOf + (res?.labels || []).join()} rows={rows} name={side === "AR" ? "AR ageing" : "AP ageing"} company={company}
         columns={[{ key: "code", label: side === "AR" ? "Customer" : "Supplier", type: "text" }, { key: "name", label: "Name", type: "text" }, ...(res?.labels || []).map((l: string) => ({ key: l.replace(/[^A-Za-z0-9]+/g, "_") + "Minor", label: l === "Current" ? "Current" : l.startsWith("Over") ? l + " days" : l + " days", type: "money" as const })), { key: "totalMinor", label: "Total open", type: "money" }, { key: "unappliedMinor", label: "Unapplied credits", type: "money" }, { key: "netMinor", label: "Net balance", type: "money" }]} />
     </div>
   );
@@ -395,8 +396,7 @@ export function BalanceByGl({ company, side }: { company: Row; side: "AR" | "AP"
   useEffect(() => { setErr(""); api(`/subledger/balance-by-gl?${q(company, { side, asOf })}`).then(setRows).catch((e) => setErr(e.message)); }, [asOf, side]);
   return (
     <div>
-      <div className="card form-grid"><label>As of<input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
-        <p className="muted">Use before closing the {side} period: the subledger (open documents less unapplied credits) must equal the control account in the GL.</p></div>
+      <div className="card form-grid"><label>As of<input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label></div>
       {err && <p className="error" role="alert">{err}</p>}
       <DataGrid key={asOf} rows={rows} name={`${side} balance by GL account`} company={company} />
     </div>
@@ -408,10 +408,10 @@ export function RunRecognition({ company, data, perform }: { company: Row; data:
   return (
     <div className="card">
       <div className="form-grid">
-        <label>Period<input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></label>
-        <label>Deferral code<select value={code} onChange={(e) => setCode(e.target.value)}><option value="">All</option>{(data.deferralCodes || []).map((c: Row) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</select></label>
+        <PeriodMonth company={company} value={period} onChange={(m) => m && setPeriod(m)} />
+        <label>Deferral code<Sel kind="deferralCodes" value={code} onChange={(e) => setCode(e.target.value)}><option value="">All</option>{(data.deferralCodes || []).map((c: Row) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</Sel></label>
       </div>
-      <p>{due.length} schedule(s) to recognise for {period}: {due.map((r: Row) => r.name).join(", ") || "none"}.</p>
+      <p>{due.length} schedule(s) to recognise for {periodCode(company, period + "-01")}: {due.map((r: Row) => r.name).join(", ") || "none"}.</p>
       <button className="btn" disabled={!due.length} onClick={() => perform("/finance/run-recognition", { period, deferralCodeId: code || undefined }).catch(() => {})}>Run recognition</button>
     </div>
   );

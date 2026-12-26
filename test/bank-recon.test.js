@@ -208,7 +208,7 @@ async function invoice(value = 10000) {
   return act("documents", r.id, "post");
 }
 
-test("AR payments reject missing refs, normalise accepted variants and rollback failures", async () => {
+test("AR payments need one optional reference; variants normalise", async () => {
   const inv = await invoice();
   const body = {
     companyId: 1,
@@ -218,7 +218,8 @@ test("AR payments reject missing refs, normalise accepted variants and rollback 
     date: "2026-12-02",
     allocations: [{ documentId: inv.id, amountMinor: 1000 }],
   };
-  await call("/data/settlements", body, "post", 400);
+  const blank = await call("/data/settlements", body);
+  assert.equal(blank.bankRef || blank.bank_ref, blank.number, "a blank reference becomes the receipt number");
   for (const ref of ["TT-INV 1045", "tt/inv1045", "TTINV1045"]) {
     const r = await call("/data/settlements", {
       ...body,
@@ -232,7 +233,7 @@ test("AR payments reject missing refs, normalise accepted variants and rollback 
       .outstandingMinor > 0,
   );
 });
-test("bank drafts and manual bank journals require refs at save", async () => {
+test("a bank transaction needs no reference; a journal must not move bank money", async () => {
   await call(
     "/workflows/bank",
     {
@@ -245,7 +246,6 @@ test("bank drafts and manual bank journals require refs at save", async () => {
       memo: "Missing reference",
     },
     "post",
-    400,
   );
   await call(
     "/workflows/journal",

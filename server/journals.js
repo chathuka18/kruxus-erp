@@ -12,21 +12,21 @@ export const MODULES = {
 const SOURCES = {
   AR_INVOICE: [null, ["documents"]], AP_BILL: ["AP", ["documents"]], DOCUMENT: [null, ["documents"]], POS_SALE: ["PS", ["posSales", "documents"]],
   AR_RECEIPT: ["AR", ["settlements"]], AP_PAYMENT: ["AP", ["settlements"]], SETTLEMENT_REVERSAL: [null, ["settlements"]],
-  CREDIT: [null, ["credits"]], CREDIT_REFUND: [null, ["credits"]], TAX_CREDIT_NOTE: ["AR", ["credits"]],
+  CREDIT: [null, ["credits"]], CREDIT_REVERSAL: [null, ["credits"]], ADVANCE_REVERSAL: [null, ["advances"]], ADVANCE_APPLY_REVERSAL: [null, ["advances"]], DEPRECIATION_REVERSAL: ["FA", ["faDepreciationRuns"]], VAT_RETURN: ["TX", ["vatReturns"]], VAT_RETURN_REVERSAL: ["TX", ["vatReturns"]], CREDIT_REFUND: [null, ["credits"]], TAX_CREDIT_NOTE: ["AR", ["credits"]],
   ADVANCE: [null, ["advances"]], ADVANCE_APPLY: [null, ["advances", "applications"]], ADVANCE_REFUND: [null, ["advances"]],
   AR_WRITE_OFF: ["AR", ["arWriteOffs"]],
   AP_RECEIPT: ["IN", ["fulfillments"]], AR_DELIVERY: ["IN", ["fulfillments"]], GIN: ["IN", ["dispatches", "documents"]],
   STOCK_ADJUSTMENT: ["IN", ["counts", "stockAdjustments"]], ADJUSTMENT: ["IN", ["counts"]], INVENTORY_VALUE: ["IN", ["valueAdjustments", "counts"]], TRANSFER: ["IN", ["transfers"]],
   BANK_TRANSACTION: ["CA", ["expenses", "bankTransactions"]], CASH_TRANSACTION: ["CA", ["cashTransactions"]], CASH_TRANSACTION_REVERSAL: ["CA", ["cashTransactions"]],
-  FUND_TRANSFER: ["CA", ["fundTransfers"]], BANK_MATCH_ADJUSTMENT: ["CA", ["bankLines", "bankReconSessions"]], BANK_LINE_ENTRY: ["CA", ["bankLines"]],
+  FUND_TRANSFER: ["CA", ["fundTransfers"]], BANK_MATCH_ADJUSTMENT: ["CA", ["bankLines", "bankReconSessions"]], BANK_LINE_ENTRY: ["CA", ["bankLines"]], BANK_LINE_ENTRY_REVERSAL: ["CA", ["bankLines"]],
   BANK_ADJUSTMENT_REVERSAL: ["CA", ["bankLines"]], SUSPENSE_RESOLUTION: ["CA", ["bankLines"]], RECONCILIATION: ["CA", ["bankReconciliations"]], BANK: ["CA", ["expenses"]], CASH: ["CA", ["expenses"]],
   ASSET_CAPITALIZATION: ["FA", ["assets"]], ASSET_DISPOSAL: ["FA", ["assets", "assetDisposals"]], DEPRECIATION: ["FA", ["faDepreciationRuns", "depreciationRuns"]],
-  PRODUCTION_ISSUE: ["MF", ["productionBatches"]], PRODUCTION_COMPLETION: ["MF", ["productionBatches"]],
+  PRODUCTION_ISSUE: ["MF", ["productionBatches"]], PRODUCTION_COMPLETION: ["MF", ["productionBatches"]], PRODUCTION_CANCEL: ["MF", ["productionBatches"]], PRODUCTION_REOPEN: ["MF", ["productionBatches"]],
   REPAIR_PARTS: ["SV", ["repairs"]], REPAIR_PART_RETURN: ["SV", ["repairs"]], REPAIR_LABOUR: ["SV", ["repairs"]], REPAIR_COST: ["SV", ["repairs"]],
   JOB_TIMESHEET: ["PM", ["timesheets"]], JOB_MATERIAL_ISSUE: ["PM", ["jobIssues", "jobs"]], JOB_MATERIAL_RETURN: ["PM", ["jobIssues", "jobs"]], JOB_ALLOCATION: ["PM", ["jobAllocations"]], JOB_ALLOCATION_REVERSAL: ["PM", ["jobAllocations"]],
   IOU_DISBURSEMENT: ["PM", ["ious"]], IOU_SETTLEMENT: ["PM", ["ious"]], IOU_SETTLEMENT_REVERSAL: ["PM", ["ious"]], IOU_REFUND: ["PM", ["ious"]], IOU_WRITE_OFF: ["PM", ["ious"]],
   SSCL_ACCRUAL: ["TX", ["ssclAccruals"]],
-  MANUAL_JOURNAL: ["GL", ["expenses"]], JOURNAL: ["GL", ["expenses"]], MANUAL_REVERSAL: ["GL", ["expenses", "journals"]], BANK_REVERSAL: ["CA", ["expenses"]], DOCUMENT_REVERSAL: [null, ["documents"]], OPENING_BALANCE: ["GL", ["documents", "imports"]], YEAR_CLOSE: ["GL", ["yearCloses"]], RECURRING: ["GL", ["recurringJournals"]],
+  MANUAL_JOURNAL: ["GL", ["expenses"]], JOURNAL: ["GL", ["expenses"]], MANUAL_REVERSAL: ["GL", ["expenses", "journals"]], BANK_REVERSAL: ["CA", ["expenses"]], DOCUMENT_REVERSAL: [null, ["documents"]], OPENING_BALANCE: ["GL", ["documents", "imports"]], YEAR_CLOSE: ["GL", ["yearCloses"]], YEAR_CLOSE_REVERSAL: ["GL", ["yearCloses"]], RECURRING: ["GL", ["recurring"]],
   FX_REVALUATION: ["GL", ["revaluations"]], DEFERRAL_SETUP: ["GL", ["deferrals"]], DEFERRAL_RECOGNITION: ["GL", ["deferrals"]],
 };
 // where a record of a table opens in the interface
@@ -36,10 +36,11 @@ const VIEW = {
   fulfillments: (r) => (r.kind === "AP_RECEIPT" || r.kind === "PURCHASE" ? "grn" : "fulfillments"), assets: () => "assets", productionBatches: () => "productionBatches", repairs: () => "repairs",
   cashTransactions: () => "cashTransactions", fundTransfers: () => "fundTransfers", expenses: (r) => (r.entityType === "BANK" ? "bankTransactions" : "journal"), counts: () => "counts", timesheets: () => "timesheets", ious: () => "ious",
   jobIssues: () => "jobIssues", jobAllocations: () => "jobAllocations", stockCounts: () => "stockCounts", stockAdjustments: () => "stockAdjustments", arWriteOffs: () => "arWriteOffs",
+  vatReturns: () => "vatReturns",
   faDepreciationRuns: () => "faDepreciationRuns", ssclAccruals: () => "ssclAccruals", dispatches: () => "dispatches",
 };
 const PFX = { expenses: "JV-", counts: "ADJ-", journals: "JNL-", assets: "FA-", imports: "IMP-" };
-const LABEL = (r, t) => r?.number || r?.code || r?.importRef || r?.reference || r?.bankReference || (r ? `${PFX[t] || "#"}${r.id}` : "");
+const LABEL = (r, t) => r?.number || r?.code || r?.importRef || r?.reference || r?.bankReference || (!PFX[t] && r?.name) || (r?.fiscalYear ? `Year ${r.fiscalYear}` : "") || (r ? `${PFX[t] || "#"}${r.id}` : "");
 
 const sideOf = (kind) => (/^AR_POS/.test(String(kind || "")) ? "PS" : /^AP|PURCHASE|SUPPLIER/.test(String(kind || "")) ? "AP" : "AR");
 
@@ -120,7 +121,7 @@ export async function register(s, q = {}) {
         journalId: j.id, batchNumber: j.batchNumber || `#${j.id}`, module: m, date: j.entryDate, sourceType: j.sourceType,
         sourceNumber: src?.number || "", sourceView: src?.view || "", sourceTable: src?.table || "", sourceId: src?.id || null,
         accountCode: a?.code || "", accountName: a?.name || "", description: l.description || j.memo,
-        debitMinor: l.debitMinor || 0, creditMinor: l.creditMinor || 0, memo: j.memo, reversed: !!j.reversalJournalId,
+        debitMinor: l.debitMinor || 0, creditMinor: l.creditMinor || 0, memo: j.memo, reversed: !!j.reversalJournalId, userId: j.createdBy, postedAt: j.createdAt,
       };
       if (search && !`${row.batchNumber} ${row.sourceNumber} ${row.accountCode} ${row.accountName} ${row.description}`.toLowerCase().includes(search)) continue;
       rows.push(row);

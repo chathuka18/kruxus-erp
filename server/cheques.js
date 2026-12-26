@@ -4,7 +4,7 @@
 // CHEQUE and whose number was issued from the bank account's cheque book.
 import { fail } from "./db.js";
 import * as d from "./domain.js";
-import { text, num } from "./values.js";
+import { text, num, localDay } from "./values.js";
 
 // ---------------------------------------------------------------- amount in words
 const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
@@ -84,7 +84,7 @@ async function layoutFor(s, bank) {
 // ---------------------------------------------------------------- what can be printed
 const SOURCES = {
   settlements: { label: "Supplier payment", ok: (r) => r.kind === "AP_PAYMENT" && r.status === "POSTED", party: "suppliers", amount: (r) => r.cashMinor ?? r.totalMinor - (r.withholdingMinor || 0), number: (r) => r.number },
-  advances: { label: "Supplier prepayment", ok: (r) => r.kind === "AP_ADVANCE" && r.status !== "REVERSED", party: "suppliers", amount: (r) => r.amountMinor, number: (r) => r.number || `ADV-${r.id}` },
+  advances: { label: "Supplier prepayment", ok: (r) => r.kind === "AP_ADVANCE" && r.status !== "REVERSED", party: "suppliers", amount: (r) => r.totalMinor, number: (r) => r.number || `ADV-${r.id}` },
   cashTransactions: { label: "Cash transaction", ok: (r) => r.direction === "DISBURSEMENT" && r.status === "RELEASED", party: null, amount: (r) => r.amountMinor, number: (r) => r.number },
 };
 export async function chequeData(s, sourceType, id) {
@@ -139,5 +139,30 @@ export async function recordPrint(s, b, { canApprove, gate }) {
   return { id: p.id, ...data, date: chequeDate, crossed, printNumber: data.prints.length + 1 };
 }
 export function testCheque(layout, company) {
-  return { sourceLabel: "Test print", voucherNumber: "PV-TEST", chequeNumber: "000000", date: new Date().toISOString().slice(0, 10), payee: "SAMPLE PAYEE (PVT) LTD", amountMinor: 5510000, amountWords: amountInWords(5510000), amountFigures: figures(5510000), drawer: (company.legalName || company.name || "").toUpperCase(), layout, crossed: true, test: true };
+  return { sourceLabel: "Test print", voucherNumber: "PV-TEST", chequeNumber: "000000", date: localDay(), payee: "SAMPLE PAYEE (PVT) LTD", amountMinor: 5510000, amountWords: amountInWords(5510000), amountFigures: figures(5510000), drawer: (company.legalName || company.name || "").toUpperCase(), layout, crossed: true, test: true };
+}
+
+// ---------------------------------------------------------------- register (2.5)
+// Every cheque issued and received, read from the bank references of posted
+// payments and receipts, so nothing has to be entered a second time.
+export async function register(s, q = {}) {
+  const dir = q.direction === "IN" ? "IN" : "OUT";
+  const [refs, banks, journals, prints, entries, matches, suppliers, customers, lines] = await Promise.all(["bankReferences", "bankAccounts", "journals", "chequePrints", "cheques", "bankMatches", "suppliers", "customers", "bankLines"].map((k) => s.all(k)));
+  const J = new Map(journals.map((j) => [j.id, j])), B = new Map(banks.map((x) => [x.id, x])), tables = {};
+  for (const k of ["settlements", "advances", "cashTransactions"]) tables[k] = await s.all(k);
+  const out = [];
+  for (const r of refs.filter((x) => x.paymentMethod === "CHEQUE" && x.chequeNumber && x.direction === dir && x.journalId)) {
+    let table = null, src = null;
+    for (const [k, rows] of Object.entries(tables)) if ((src = rows.find((x) => x.bankReferenceId === r.id || (x.journalId === r.journalId && r.journalId)))) { table = k; break; }
+    const party = src?.partyId && (dir === "OUT" ? suppliers : customers).find((x) => x.id === src.partyId);
+    const match = matches.find((m) => m.status === "ACTIVE" && (m.erpItems || []).some((i) => i.journalId === r.journalId));
+    const printed = prints.filter((p) => p.sourceType === table && p.sourceId === src?.id), entry = table === "settlements" ? entries.find((c) => c.settlementId === src.id) : null;
+    const undone = r.status === "REVERSED" || ["REVERSED", "VOID", "VOIDED"].includes(src?.status);
+    const status = dir === "OUT"
+      ? entry?.status === "BOUNCED" ? "RETURNED" : undone ? "CANCELLED" : match ? "CLEARED" : printed.length ? "PRINTED" : "TO_PRINT"
+      : undone ? (src?.returnedByBank ? "RETURNED" : "CANCELLED") : match ? "CLEARED" : "DEPOSITED";
+    const row = { id: r.id, number: r.chequeNumber, date: printed.at(-1)?.chequeDate || src?.chequeDate || r.date, bankCode: B.get(r.bankAccountId)?.code || "", draweeBank: r.draweeBankCode || "", party: src?.payee || (dir === "OUT" && party?.chequePayeeName) || party?.name || J.get(r.journalId)?.memo || "", amountMinor: r.baseAmountMinor ?? r.amountMinor, status, clearedDate: (match && !undone && lines.find((l) => (match.bankLineIds || []).includes(l.id))?.date) || "", prints: printed.length, document: src?.number || J.get(r.journalId)?.batchNumber || "", sourceType: table, sourceId: src?.id || null };
+    if ((!q.from || row.date >= q.from) && (!q.to || row.date <= q.to)) out.push(row);
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date) || String(b.number).localeCompare(String(a.number)));
 }

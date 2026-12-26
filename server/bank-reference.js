@@ -99,12 +99,19 @@ export async function captureReference(s, body, meta) {
     if (method === "CASH") method = "CASH_DEPOSIT";
   }
   if (method === "CASH") method = "CASH_DEPOSIT";
+  // 2.6: one Reference is all a receipt or payment needs. It may be left blank: the
+  // document number is then the reference. Reconciliation never asks other areas for more.
   const number =
     meta.documentNumber ||
     `${direction === "OUT" ? "PAY" : "RCPT"}-${when.slice(0, 4)}-${String(sourceId).padStart(6, "0")}`;
-  let raw = String(body.bankRef ?? body.bank_ref ?? body.reference ?? "")
+  let raw = String(body.bankRef || body.bank_ref || body.reference || "")
+      .normalize("NFKC")
+      .toUpperCase()
+      .replace(/[^A-Z0-9 .\-/]+/g, " ")
+      .replace(/\s+/g, " ")
       .trim()
-      .toUpperCase(),
+      .slice(0, 35)
+      .trim(),
     original = raw,
     chequeNumber = null,
     draweeBankCode = null;
@@ -112,19 +119,11 @@ export async function captureReference(s, body, meta) {
   if (
     method === "TRANSFER" &&
     direction === "OUT" &&
-    (kind === "AP_PAYMENT" || meta.autoGenerate)
+    (kind === "AP_PAYMENT" || meta.autoGenerate) &&
+    !raw
   ) {
     raw = number.startsWith("PAY-") ? number : `PAY-${number}`;
     generated = true;
-    if (
-      (body.bankRef || body.bank_ref) &&
-      String(body.bankRef || body.bank_ref)
-        .trim()
-        .toUpperCase() !== raw
-    )
-      fail(
-        "Outgoing transfer Bank Reference is system-generated and read-only",
-      );
   } else if (method === "CHEQUE") {
     if (!bank) fail("Cheque payments require a registered bank account");
     if (direction === "OUT") {
@@ -141,55 +140,26 @@ export async function captureReference(s, body, meta) {
       chequeNumber = start;
       raw = start;
       generated = true;
-      if (
-        (body.bankRef || body.bank_ref) &&
-        String(body.bankRef || body.bank_ref).trim() !== raw
-      )
-        fail("Issued cheque number is assigned from the cheque book");
       await s.set("bankAccounts", bank.id, {
         nextChequeNumber: String(Number(start) + 1).padStart(6, "0"),
       });
     } else {
-      chequeNumber = String(body.chequeNumber || raw).trim();
-      if (!/^\d{6}$/.test(chequeNumber))
-        fail("Received cheque number must contain exactly six digits");
-      draweeBankCode = text(
-        body.draweeBankCode,
-        "Drawee bank code",
-        12,
-      ).toUpperCase();
-      if (!/^[A-Z0-9]+$/.test(draweeBankCode)) fail("Invalid drawee bank code");
-      raw = `${draweeBankCode}-${chequeNumber}`;
+      // "445566", "7010-445566" or "BOC 445566": the last six digits are the cheque, what stands before is its bank
+      const m = String(body.chequeNumber || raw).trim().toUpperCase().match(/^(?:(.*?)[\s\-/.]+|([A-Z]*))(\d{6})$/);
+      if (!m) fail("Enter the six digits of the cheque in Reference");
+      chequeNumber = m[3];
+      draweeBankCode = String(body.draweeBankCode || m[1] || m[2] || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+      raw = draweeBankCode ? `${draweeBankCode}-${chequeNumber}` : chequeNumber;
     }
   } else if (method === "DIRECT_DEBIT") {
-    if (!partyId) fail("Direct debit requires a customer or supplier mandate");
-    const party = await s.get(
-      direction === "IN" ? "customers" : "suppliers",
-      partyId,
-    );
-    raw = text(
-      party.mandateNumber,
-      "Customer/supplier mandate number",
-      35,
-    ).toUpperCase();
+    const party = partyId ? await s.get(direction === "IN" ? "customers" : "suppliers", partyId) : null;
+    raw = raw || String(party?.mandateNumber || "").trim().toUpperCase().slice(0, 35);
+  }
+  if (!normalizeReference(raw)) {
+    raw = number.slice(0, 35);
     generated = true;
-    if (
-      (body.bankRef || body.bank_ref) &&
-      String(body.bankRef || body.bank_ref)
-        .trim()
-        .toUpperCase() !== raw
-    )
-      fail("Mandate reference is read from the party master");
   }
   raw = text(raw, "Bank Reference", 35);
-  if (!normalizeReference(raw))
-    fail("Bank Reference must contain letters or digits");
-  if (method === "TRANSFER" && !/^[A-Z0-9\-/ ]{4,35}$/.test(raw))
-    fail(
-      "Transfer reference must have 4-35 characters: letters, digits, spaces, hyphen or slash",
-    );
-  if (!/^[A-Z0-9 .\-/]+$/.test(raw))
-    fail("Bank Reference contains unsupported characters");
   const norm = normalizeReference(raw);
   if (method === "CHEQUE") {
     const used = (
@@ -199,7 +169,7 @@ export async function captureReference(s, body, meta) {
         ? r.glAccountId === glAccountId &&
           r.chequeNumber === chequeNumber &&
           r.direction === "OUT"
-        : r.partyId === partyId &&
+        : r.status !== "REVERSED" && r.partyId === partyId &&
           r.draweeBankCode === draweeBankCode &&
           r.chequeNumber === chequeNumber &&
           r.direction === "IN",
@@ -234,7 +204,7 @@ export async function captureReference(s, body, meta) {
   if (duplicates.length) {
     if (!reason)
       fail(
-        "Duplicate Bank Reference, bank account and amount within 90 days. A supervisor must override with a reason.",
+        "Duplicate Bank Reference: the same reference and amount are already recorded in this account within 90 days. A supervisor must give a reason to keep both.",
         409,
       );
     if (!supervisor(s))
@@ -347,9 +317,11 @@ export async function journalReferences(s, when, lines, sourceType, sourceId) {
           }
         : {}),
     };
+    // 2.5: every journal carries its own reference. One source can post several bank
+    // journals (an IOU paid and refunded, a credit refunded twice, a transaction voided).
     const ref = await captureReference(s, input, {
       sourceCollection,
-      sourceId,
+      sourceId: sourceCollection === "journals" ? await s.id() : sourceId,
       glAccountId: bank.glAccountId,
       date: when,
       amountMinor: Math.abs(amount),
@@ -503,4 +475,14 @@ export async function assertJournalMutable(s, journalId) {
     )
   )
     fail("Unmatch bank transactions before reversing", 409);
+}
+
+// 2.5: an entry that was corrected before it ever reached the bank is not an
+// outstanding item. Once reversed, the pair leaves the reconciliation (from the
+// reversal date) and its bank reference can be used again.
+export async function offsetPair(s, originalId, reversalId, when) {
+  const refs = [...(await s.all("bankReferences", { journalId: originalId })), ...(await s.all("bankReferences", { journalId: reversalId }))];
+  if (!refs.length) return;
+  for (const id of [originalId, reversalId]) await s.set("journals", id, { offsetDate: when });
+  for (const r of refs) await s.set("bankReferences", r.id, { status: "REVERSED" });
 }

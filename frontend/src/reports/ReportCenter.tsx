@@ -1,3 +1,4 @@
+import { yearStart } from "../fiscal";
 import React, { useState } from "react";
 import {ReportGridResults} from "./ReportGridResults";
 import catalog from "./catalog.json";
@@ -6,7 +7,7 @@ import { api, day, Row } from "../client";
 const definitions = catalog.reports as unknown as ReportDef[];
 export function ReportCenter({ company }: { company: Row }) {
   const [selected, setSelected] = useState(definitions[0].id),
-    [from, setFrom] = useState(day().slice(0, 4) + "-01-01"),
+    [from, setFrom] = useState(yearStart(company)),
     [to, setTo] = useState(day()),
     [data, setData] = useState<Row[]>([]),
     [summary, setSummary] = useState<Row>({}),
@@ -159,8 +160,7 @@ export function ReportCenter({ company }: { company: Row }) {
       <div className="card">
         <h2>Business report catalog</h2>
         <p>
-          {definitions.length} report definitions from your original KRUXUS
-          project. Select a report, set dates, then run.
+          {definitions.length} reports
         </p>
         <div className="record-toolbar">
           <select

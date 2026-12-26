@@ -1,8 +1,10 @@
 // Dashboards and operational reports from data the processes already capture.
+import { startOf, companyOf } from "./fiscal.js";
 import { fail } from "./db.js";
 import { date, today } from "./values.js";
 import * as d from "./domain.js";
 import { kgOf, remaining } from "./erp.js";
+import * as amap from "./accounts-map.js";
 
 const addDays = (s, n) => { const x = new Date(s + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const days = (a, b) => Math.floor((Date.parse(b) - Date.parse(a)) / 86400000);
@@ -17,26 +19,49 @@ async function base(s) {
   const byId = (rows) => new Map(rows.map((r) => [r.id, r]));
   return { items, warehouses, customers, suppliers, documents, credits, uoms, accounts, item: byId(items), store: byId(warehouses), customer: byId(customers), supplier: byId(suppliers) };
 }
-// One row per sales document line, net of credit memos, with recorded cost.
-function salesLines(b, from, to) {
+// 2.5: sales documents as the ledger sees them. An invoice counts on its own date, a
+// reversal on the reversal date and a credit memo on the memo date, so every sales
+// report adds up to revenue in the profit and loss for the same dates.
+export function signedDocuments(documents, from, to) {
   const out = [];
-  for (const doc of b.documents) {
-    if (doc.kind !== "AR_INVOICE" || !doc.journalId || doc.date < from || doc.date > to) continue;
-    if (doc.status === "REVERSED" && doc.reversalDate <= to) continue;
-    const c = b.customer.get(doc.partyId);
-    doc.lines.forEach((l, i) => {
-      const item = b.item.get(l.itemId);
-      const credited = b.credits.filter((x) => x.documentId === doc.id && x.date <= to).flatMap((x) => x.lines).filter((x) => x.lineIndex === i);
-      const creditNet = credited.reduce((n, x) => n + x.netMinor, 0), creditCost = credited.reduce((n, x) => n + (x.costMinor || 0), 0), creditQty = credited.reduce((n, x) => n + x.quantity4, 0);
-      const netMinor = l.netMinor - creditNet, costMinor = (l.costMinor || 0) - creditCost;
-      out.push({
-        documentId: doc.id, number: doc.number, date: doc.date, docType: doc.docType || "INVOICE",
-        customerId: doc.partyId, customerCode: c?.code, customerName: c?.name, customerCategory: c?.category || "", salesRep: c?.salesRep || "Unassigned",
-        itemId: l.itemId, itemCode: item?.code || "", itemName: item?.name || l.description, category: item?.category || item?.itemClass || "Uncategorised",
-        quantity: (l.quantity4 - creditQty) / 10000, unitOfMeasure: item?.unitOfMeasure || "", kg: item ? r3(kgOf(item, l.quantity4 - creditQty, b.uoms)) : 0,
-        netMinor, costMinor, grossProfitMinor: netMinor - costMinor, costPending: !!l.stockDeferred && (l.dispatchedQuantity4 || 0) < l.quantity4,
-      });
+  for (const doc of documents) {
+    if (!doc.journalId || doc.isOpeningBalance) continue;
+    const here = doc.date >= from && doc.date <= to, undone = doc.status === "REVERSED" && doc.reversalDate >= from && doc.reversalDate <= to;
+    if (here && undone && doc.date === doc.reversalDate) continue; // raised and cancelled the same day
+    if (here) out.push({ doc, sign: 1, date: doc.date });
+    if (undone) out.push({ doc, sign: -1, date: doc.reversalDate });
+  }
+  return out;
+}
+export function signedCredits(credits, from, to) {
+  const out = [];
+  for (const c of credits) {
+    if (!c.journalId) continue;
+    const here = c.date >= from && c.date <= to, undone = c.status === "REVERSED" && c.reversalDate >= from && c.reversalDate <= to;
+    if (here && undone && c.date === c.reversalDate) continue;
+    if (here) out.push({ credit: c, sign: -1, date: c.date });
+    if (undone) out.push({ credit: c, sign: 1, date: c.reversalDate });
+  }
+  return out;
+}
+// One row per sales document line and per credit memo line, with recorded cost.
+function salesLines(b, from, to) {
+  const out = [], docs = new Map(b.documents.map((x) => [x.id, x]));
+  const row = (doc, l, date, v) => {
+    const c = b.customer.get(doc.partyId), item = b.item.get(l.itemId);
+    out.push({
+      documentId: v.id ?? doc.id, number: v.number ?? doc.number, date, docType: v.docType ?? (doc.docType || "INVOICE"),
+      customerId: doc.partyId, customerCode: c?.code, customerName: c?.name, customerCategory: c?.category || "", salesRep: c?.salesRep || "Unassigned",
+      itemId: l.itemId, itemCode: item?.code || "", itemName: item?.name || l.description, category: item?.category || item?.itemClass || "Uncategorised",
+      quantity: v.quantity4 / 10000, unitOfMeasure: item?.unitOfMeasure || "", kg: item ? r3(kgOf(item, v.quantity4, b.uoms)) : 0,
+      netMinor: v.netMinor, costMinor: v.costMinor, grossProfitMinor: v.netMinor - v.costMinor, costPending: !!v.costPending,
     });
+  };
+  for (const { doc, sign, date } of signedDocuments(b.documents.filter((x) => x.kind === "AR_INVOICE"), from, to))
+    for (const l of doc.lines) row(doc, l, date, { quantity4: sign * l.quantity4, netMinor: sign * l.netMinor, costMinor: sign * (l.costMinor || 0), costPending: sign > 0 && !!l.stockDeferred && (l.dispatchedQuantity4 || 0) < l.quantity4 });
+  for (const { credit, sign, date } of signedCredits(b.credits.filter((x) => x.kind === "AR_CREDIT"), from, to)) {
+    const doc = docs.get(credit.documentId);
+    if (doc) for (const x of credit.lines) row(doc, doc.lines[x.lineIndex] || {}, date, { id: credit.id, number: credit.number, docType: "CREDIT_MEMO", quantity4: sign * x.quantity4, netMinor: sign * x.netMinor, costMinor: sign * (x.costMinor || 0) });
   }
   return out;
 }
@@ -86,7 +111,7 @@ function glBalance(journals, ids, asOf) {
 export async function dashboard(s, kind, q = {}) {
   const asOf = date(q.asOf || today());
   const monthStart = asOf.slice(0, 8) + "01";
-  const yearStart = asOf.slice(0, 4) + "-01-01";
+  const yearStart = startOf(await companyOf(s), asOf);
   const b = await base(s);
   if (kind === "management") {
     const lines = salesLines(b, addDays(asOf, -400), asOf);
@@ -110,11 +135,11 @@ export async function dashboard(s, kind, q = {}) {
     const batches = (await s.all("productionBatches")).filter((x) => x.status === "COMPLETED" && x.completedDate >= monthStart && x.completedDate <= asOf);
     const issuedKg = batches.reduce((n, x) => n + (x.issuedKg || 0), 0), wasteKg = batches.reduce((n, x) => n + (x.wastageKg || 0), 0);
     const journals = await s.all("journals");
-    const cashIds = new Set(b.accounts.filter((a) => a.isCashAccount).map((a) => a.id));
+    const cashIds = new Set([...b.accounts.filter((a) => a.isCashAccount).map((a) => a.id), ...(await s.all("bankAccounts")).map((x) => x.glAccountId)]);
     const bills = b.documents.filter((x) => x.kind === "AP_BILL" && x.journalId && x.date >= yearStart && x.date <= asOf && x.status !== "REVERSED");
     const spend = new Map();
     for (const x of bills) spend.set(x.partyId, (spend.get(x.partyId) || 0) + x.netMinor);
-    const notDispatched = b.documents.filter((x) => x.kind === "AR_INVOICE" && x.status === "POSTED" && ["PENDING", "PARTIAL"].includes(x.dispatchStatus));
+    const notDispatched = b.documents.filter((x) => x.kind === "AR_INVOICE" && x.status === "POSTED" && ["PENDING", "PARTIAL"].includes(x.dispatchStatus) && x.date <= asOf);
     const grni = (await s.all("fulfillments", { kind: "AP_RECEIPT" })).filter((g) => g.billingStatus === "UNBILLED");
     return {
       asOf,
@@ -124,7 +149,7 @@ export async function dashboard(s, kind, q = {}) {
         ytdSalesMinor: sum(ytd, "netMinor"), ytdGrossProfitMinor: sum(ytd, "grossProfitMinor"),
         mtdMarginPct: sum(mtd, "netMinor") ? r1((sum(mtd, "grossProfitMinor") / sum(mtd, "netMinor")) * 100) : 0,
         receivablesMinor: aging.rows.reduce((n, r) => n + r.outstandingMinor, 0), overdueMinor: overdue.reduce((n, r) => n + r.outstandingMinor, 0), overdueCount: overdue.length,
-        payablesMinor: ap.rows.reduce((n, r) => n + r.outstandingMinor, 0), payablesDue7Minor: ap.rows.filter((r) => r.dueDate <= addDays(asOf, 7)).reduce((n, r) => n + r.outstandingMinor, 0),
+        payablesMinor: ap.rows.reduce((n, r) => n + r.outstandingMinor, 0), payablesOverdueCount: ap.rows.filter((r) => r.overdueDays > 0 && r.outstandingMinor > 0).length, payablesOverdueMinor: ap.rows.filter((r) => r.overdueDays > 0 && r.outstandingMinor > 0).reduce((n, r) => n + r.outstandingMinor, 0), payablesDue7Minor: ap.rows.filter((r) => r.dueDate <= addDays(asOf, 7)).reduce((n, r) => n + r.outstandingMinor, 0),
         cashMinor: glBalance(journals, cashIds, asOf), stockValueMinor: stock.reduce((n, r) => n + r.valueMinor, 0),
         fgOver60Minor: fgOld.reduce((n, x) => n + x.valueMinor, 0), fgOver60Batches: fgOld.length,
         wastagePct: issuedKg ? r1((wasteKg / issuedKg) * 100) : null, batchesClosed: batches.length,
@@ -162,7 +187,7 @@ export async function dashboard(s, kind, q = {}) {
 
 export async function erpDataset(s, kind, q = {}) {
   const to = date(q.to || q.asOf || today());
-  const from = date(q.from || to.slice(0, 4) + "-01-01");
+  const from = date(q.from || startOf(await companyOf(s), to));
   const b = await base(s);
   const lines = () => salesLines(b, from, to);
   switch (kind) {
@@ -254,36 +279,73 @@ export async function erpDataset(s, kind, q = {}) {
       for (const a of audit) rows.push({ type: "AUDIT", date: String(a.createdAt).slice(0, 10), reference: a.action, status: "", itemCode: "", storeCode: "", bookQty: null, countedQty: null, varianceQty: null, user: a.userId, approvedBy: "" });
       return rows.sort((a, b) => b.date.localeCompare(a.date));
     }
-    case "vatOutput": case "vatInput": case "vatSummary": {
+    case "vatOutput": case "vatInput": case "vatSummary": case "vatReconciliation": {
       const us = (x) => `${x.slice(5, 7)}/${x.slice(8, 10)}/${x.slice(0, 4)}`;
-      const live = (x) => x.journalId && x.date >= from && x.date <= to && !(x.status === "REVERSED" && x.reversalDate && x.reversalDate <= to);
+      const docs = signedDocuments(b.documents, from, to), memos = signedCredits(b.credits, from, to);
+      const rateOf = new Map((await s.all("taxRates")).map((t) => [t.id, t]));
+      const categoryOf = (l) => l.taxCategory || rateOf.get(Number(l.taxRateId))?.taxCategory || "VAT";
+      const vatOf = (lines) => lines.filter((l) => l.taxMinor && categoryOf(l) !== "OTHER");
+      const total = (rows, k) => rows.reduce((n, r) => n + (r[k] || 0), 0);
       const out = [], inp = [];
-      for (const x of b.documents.filter(live)) {
-        if (!x.taxMinor) continue;
-        if (x.kind === "AR_INVOICE") { const c = b.customer.get(x.partyId); out.push({ taxInvoiceNumber: x.taxInvoiceNumber || "", invoiceDate: us(x.date), documentNumber: x.number, type: x.docType === "DEBIT_MEMO" ? "Debit note" : "Tax invoice", purchaserTin: c?.taxNumber || "", purchaserName: c?.name, valueExclVatMinor: x.netMinor, vatMinor: x.taxMinor, totalMinor: x.totalMinor, month: x.date.slice(0, 7) }); }
-        else { const p = b.supplier.get(x.partyId); inp.push({ supplierTaxInvoiceNumber: x.externalRef || "", invoiceDate: us(x.supplierInvoiceDate || x.date), documentNumber: x.number, type: x.docType === "CREDIT_ADJ" ? "Debit note" : "Tax invoice", supplierTin: p?.taxNumber || "", supplierName: p?.name, valueExclVatMinor: x.netMinor, vatMinor: x.taxMinor, totalMinor: x.totalMinor, month: x.date.slice(0, 7) }); }
+      const sale = (r) => out.push({ taxInvoiceNumber: r.serial || "", invoiceDate: us(r.date), documentNumber: r.number, type: r.type, purchaserTin: r.party?.taxNumber || "", purchaserName: r.party?.name || r.name || "", valueExclVatMinor: r.net, vatMinor: r.vat, totalMinor: r.net + r.vat, month: r.date.slice(0, 7), recordTable: r.table, recordId: r.id });
+      const buy = (r) => inp.push({ supplierTaxInvoiceNumber: r.serial || "", invoiceDate: us(r.shown || r.date), documentNumber: r.number, type: r.type, supplierTin: r.party?.taxNumber || "", supplierName: r.party?.name || r.name || "", valueExclVatMinor: r.net, vatMinor: r.vat, totalMinor: r.net + r.vat, month: r.date.slice(0, 7), recordTable: r.table, recordId: r.id });
+      for (const { doc: x, sign, date: when } of docs) {
+        const taxed = vatOf(x.lines), vat = sign * total(taxed, "taxMinor");
+        if (!vat) continue;
+        const net = sign * total(taxed, "netMinor"), rev = sign < 0 ? "Reversal of " : "", common = { date: when, number: x.number, net, vat, table: "documents", id: x.id };
+        if (x.kind === "AR_INVOICE") sale({ ...common, serial: x.taxInvoiceNumber, type: rev + (x.docType === "DEBIT_MEMO" ? "Debit note" : "Tax invoice"), party: b.customer.get(x.partyId) });
+        else buy({ ...common, shown: sign > 0 ? x.supplierInvoiceDate : null, serial: x.externalRef, type: rev + (x.docType === "CREDIT_ADJ" ? "Debit note" : "Tax invoice"), party: b.supplier.get(x.partyId) });
       }
-      for (const c of b.credits.filter((x) => x.journalId && x.date >= from && x.date <= to)) {
-        const tax = c.lines.reduce((n, l) => n + (l.taxMinor || 0), 0), net = c.lines.reduce((n, l) => n + (l.netMinor || 0), 0);
-        if (!tax) continue;
-        if (c.kind === "AR_CREDIT") { const cu = b.customer.get(c.partyId); out.push({ taxInvoiceNumber: c.taxCreditNoteNumber || "", invoiceDate: us(c.date), documentNumber: c.number, type: `Credit note (against ${c.originalTaxInvoiceNumber || c.documentNumber || ""})`, purchaserTin: cu?.taxNumber || "", purchaserName: cu?.name, valueExclVatMinor: -net, vatMinor: -tax, totalMinor: -(net + tax), month: c.date.slice(0, 7) }); }
-        else { const p = b.supplier.get(c.partyId); inp.push({ supplierTaxInvoiceNumber: c.externalRef || c.number, invoiceDate: us(c.date), documentNumber: c.number, type: "Credit note", supplierTin: p?.taxNumber || "", supplierName: p?.name, valueExclVatMinor: -net, vatMinor: -tax, totalMinor: -(net + tax), month: c.date.slice(0, 7) }); }
+      for (const { credit: c, sign, date: when } of memos) {
+        const orig = b.documents.find((x) => x.id === c.documentId);
+        const taxed = vatOf(c.lines.map((l) => ({ ...l, taxCategory: orig?.lines?.[l.lineIndex]?.taxCategory, taxRateId: orig?.lines?.[l.lineIndex]?.taxRateId }))), vat = sign * total(taxed, "taxMinor");
+        if (!vat) continue;
+        const common = { date: when, number: c.number, net: sign * total(taxed, "netMinor"), vat, table: "credits", id: c.id }, rev = sign > 0 ? "Reversal of credit note" : "Credit note";
+        if (c.kind === "AR_CREDIT") sale({ ...common, serial: c.taxCreditNoteNumber, type: `${rev} (against ${c.originalTaxInvoiceNumber || c.documentNumber || ""})`, party: b.customer.get(c.partyId) });
+        else buy({ ...common, serial: c.externalRef || c.number, type: rev, party: b.supplier.get(c.partyId) });
+      }
+      // VAT that reaches the ledger without an invoice screen: receipts on IOU settlements and bank charges taken from the statement.
+      const vatAccounts = await vatAccountIds(s);
+      const journals = await s.all("journals");
+      for (const i of await s.all("ious")) for (const st of i.settlements || []) {
+        const rows = [[st.date, 1]];
+        if (st.reversed) { const r = journals.find((j) => j.id === st.reversalJournalId); if (r) rows.push([r.entryDate, -1]); }
+        for (const [when, sign] of rows) if (when >= from && when <= to) for (const l of st.lines.filter((x) => x.taxMinor)) buy({ date: when, shown: sign > 0 ? l.date : null, number: i.number, serial: l.reference, type: sign > 0 ? "IOU receipt" : "Reversal of IOU receipt", name: l.description || i.employeeName, net: sign * l.amountMinor, vat: sign * l.taxMinor, table: "ious", id: i.id });
+      }
+      for (const j of journals.filter((x) => /^BANK_LINE_ENTRY/.test(x.sourceType) && x.entryDate >= from && x.entryDate <= to)) {
+        const move = (ids) => j.lines.filter((l) => ids.has(l.accountId)).reduce((n, l) => n + l.debitMinor - l.creditMinor, 0);
+        const inVat = move(vatAccounts.input), outVat = -move(vatAccounts.output);
+        const pl = j.lines.filter((l) => ["INCOME", "EXPENSE"].includes(b.accounts.find((a) => a.id === l.accountId)?.accountType)).reduce((n, l) => n + l.debitMinor - l.creditMinor, 0);
+        if (inVat) buy({ date: j.entryDate, number: j.batchNumber, serial: "", type: "Bank charge", name: j.memo, net: pl, vat: inVat, table: "journals", id: j.id });
+        if (outVat) sale({ date: j.entryDate, number: j.batchNumber, type: "Bank interest", name: j.memo, net: -pl, vat: outVat, table: "journals", id: j.id });
       }
       if (kind === "vatOutput") return out.map(({ month, ...r }) => r);
       if (kind === "vatInput") return inp.map(({ month, ...r }) => r);
+      if (kind === "vatReconciliation") {
+        // each VAT account: what the schedules say, what the ledger says, and every entry that explains a difference
+        const covered = new Set(["AR_INVOICE", "AP_BILL", "DOCUMENT_REVERSAL", "CREDIT", "CREDIT_REVERSAL", "IOU_SETTLEMENT", "IOU_SETTLEMENT_REVERSAL", "BANK_LINE_ENTRY", "BANK_LINE_ENTRY_REVERSAL", "VAT_RETURN", "VAT_RETURN_REVERSAL"]);
+        const rows = [];
+        for (const [side, ids, rowsOf] of [["Output VAT", vatAccounts.output, out], ["Input VAT", vatAccounts.input, inp]]) {
+          const sg = side === "Output VAT" ? -1 : 1, mv = (j) => sg * j.lines.filter((l) => ids.has(l.accountId)).reduce((n, l) => n + l.debitMinor - l.creditMinor, 0);
+          const inRange = journals.filter((j) => j.entryDate >= from && j.entryDate <= to && !/^VAT_RETURN/.test(j.sourceType));
+          const gl = inRange.reduce((n, j) => n + mv(j), 0), sch = total(rowsOf, "vatMinor");
+          rows.push({ side, line: "VAT schedule total", reference: `${rowsOf.length} document(s)`, date: "", amountMinor: sch }, { side, line: "Movement on the VAT account in the ledger", reference: b.accounts.filter((a) => ids.has(a.id)).map((a) => a.code).join(", "), date: "", amountMinor: gl }, { side, line: gl === sch ? "Agrees" : "Difference", reference: "", date: "", amountMinor: gl - sch });
+          for (const j of inRange) if (!covered.has(j.sourceType) && mv(j)) rows.push({ side, line: `Posted straight to the VAT account: ${j.memo}`, reference: j.batchNumber || `#${j.id}`, date: j.entryDate, amountMinor: mv(j), recordTable: "journals", recordId: j.id });
+        }
+        return rows;
+      }
       // 2.2: zero-rated and exempt supplies, and the SSCL base (turnover).
       const split = new Map();
       const bump = (m, k, v) => { const r = split.get(m) || { standard: 0, zero: 0, exempt: 0 }; r[k] += v; split.set(m, r); };
-      const rateOf = new Map((await s.all("taxRates")).map((t) => [t.id, t]));
       const classify = (l) => {
         const t = rateOf.get(Number(l.taxRateId));
         if ((l.taxCategory || t?.taxCategory) === "EXEMPT" || !l.taxRateId) return "exempt";
         return (l.taxMinor || 0) === 0 && (t ? t.rateBasisPoints === 0 : true) ? "zero" : "standard";
       };
-      for (const x of b.documents.filter(live)) if (x.kind === "AR_INVOICE") for (const l of x.lines || []) bump(x.date.slice(0, 7), classify(l), l.netMinor || 0);
-      for (const c of b.credits.filter((x) => x.journalId && x.date >= from && x.date <= to && x.kind === "AR_CREDIT")) {
+      for (const { doc: x, sign, date: when } of docs) if (x.kind === "AR_INVOICE") for (const l of x.lines || []) bump(when.slice(0, 7), classify(l), sign * (l.netMinor || 0));
+      for (const { credit: c, sign, date: when } of memos) if (c.kind === "AR_CREDIT") {
         const orig = b.documents.find((x) => x.id === c.documentId);
-        for (const l of c.lines || []) bump(c.date.slice(0, 7), classify({ ...(orig?.lines?.[l.lineIndex] || {}), taxMinor: l.taxMinor }), -(l.netMinor || 0));
+        for (const l of c.lines || []) bump(when.slice(0, 7), classify({ ...(orig?.lines?.[l.lineIndex] || {}), taxMinor: l.taxMinor }), sign * (l.netMinor || 0));
       }
       const ssclBp = Number.isFinite(Number(q.ssclRateBasisPoints)) ? Number(q.ssclRateBasisPoints) : 250;
       const months = [...new Set([...out, ...inp].map((r) => r.month).concat([...split.keys()]))].sort();
@@ -297,4 +359,12 @@ export async function erpDataset(s, kind, q = {}) {
     }
     default: return null;
   }
+}
+
+// The ledger accounts that hold VAT: those on the VAT codes, else the mapped defaults.
+export async function vatAccountIds(s) {
+  const rates = (await s.all("taxRates")).filter((t) => (t.taxCategory || "VAT") !== "OTHER");
+  const output = new Set(rates.map((t) => t.outputAccountId).filter(Boolean)), input = new Set(rates.map((t) => t.inputAccountId).filter(Boolean));
+  for (const [k, set] of [["2100", output], ["1300", input]]) { const a = await amap.find(s, k); if (a) set.add(a.id); }
+  return { output, input };
 }

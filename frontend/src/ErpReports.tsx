@@ -1,5 +1,7 @@
 // Operational reports, each a filterable,
 // exportable grid built from data the processes already capture.
+import { yearStart } from "./fiscal";
+import { PeriodRange } from "./Fiscal";
 import React, { useEffect, useState } from "react";
 import { api, day, Row } from "./client";
 import { DataGrid } from "./Grid";
@@ -25,12 +27,13 @@ export const ERP_REPORTS: { id: string; title: string; area: string; answers: st
   { id: "vatSummary", title: "VAT return summary", area: "Tax", answers: "Output VAT, input VAT and VAT payable by month" },
   { id: "vatOutput", title: "VAT output schedule (sales)", area: "Tax", answers: "Tax invoices and credit notes issued, with purchaser TIN" },
   { id: "vatInput", title: "VAT input schedule (purchases)", area: "Tax", answers: "Supplier tax invoices, with supplier TIN" },
+  { id: "vatReconciliation", title: "VAT schedule vs ledger", area: "Tax", answers: "Schedules agree with the VAT accounts, with every entry that explains a difference" },
   { id: "highValueControl", title: "High-value count variance & audit log", area: "Controls", answers: "Count variances and controlled changes" },
 ];
 
 export function ErpReports({ company, selected }: { company: Row; selected?: string }) {
   const [id, setId] = useState(selected || "");
-  const [from, setFrom] = useState(day().slice(0, 4) + "-01-01"), [to, setTo] = useState(day());
+  const [from, setFrom] = useState(yearStart(company)), [to, setTo] = useState(day());
   const [rows, setRows] = useState<Row[] | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const def = ERP_REPORTS.find((r) => r.id === id);
   useEffect(() => setId(selected || ""), [selected]);
@@ -59,6 +62,7 @@ export function ErpReports({ company, selected }: { company: Row; selected?: str
       <div className="card record-toolbar">
         <a className="btn secondary" href="#erp-reports">‹ All reports</a>
         <strong className="report-title">{def.title}</strong>
+        <PeriodRange company={company} from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} />
         {!def.asOf && <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>}
         <label>{def.asOf ? "As of" : "To"}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
       </div>

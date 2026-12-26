@@ -3,6 +3,8 @@
 //
 // Everything here sits on the same store, journal and numbering services as the
 // rest of the system, so each document still posts its own GL entry.
+import * as bankReference from "./bank-reference.js";
+import * as subledger from "./subledger.js";
 import * as amap from "./accounts-map.js";
 import { fail } from "./db.js";
 import * as d from "./domain.js";
@@ -443,6 +445,11 @@ export async function splitAsset(s, id, b) {
   });
   await faTxn(s, a.id, "SPLIT_OUT", when, child.costMinor, { toAssetId: child.id, quantity: part });
   await faTxn(s, child.id, "SPLIT_IN", when, child.costMinor, { fromAssetId: a.id, quantity: part });
+  // the depreciation already charged moves with the units
+  if (child.accumulatedMinor) {
+    await faTxn(s, a.id, "SPLIT_DEPRECIATION", when, -child.accumulatedMinor, { toAssetId: child.id });
+    await faTxn(s, child.id, "SPLIT_DEPRECIATION", when, child.accumulatedMinor, { fromAssetId: a.id });
+  }
   await s.audit("ASSET_SPLIT", a.id, { childId: child.id });
   return child;
 }
@@ -500,11 +507,47 @@ export async function convertPurchase(s, b) {
   await s.set("assets", a.id, { sourceJournalId: j.id, sourceLineIndex: i });
   return capitalize(s, a.id, { offsetAccountId: cand.accountId });
 }
+// 2.5: accumulated depreciation of one asset at any date, from its transactions.
+const DEPRECIATION_TYPES = ["DEPRECIATION", "OPENING_DEPRECIATION", "SPLIT_DEPRECIATION", "DEPRECIATION_REVERSAL"];
+export const accumulatedAt = (a, txns, asOf) => txns.filter((t) => t.assetId === a.id && t.date <= asOf && DEPRECIATION_TYPES.includes(t.type)).reduce((n, t) => n + t.amountMinor, 0);
+// The date an asset entered these books: a migrated asset keeps its old purchase date but is posted at go-live.
+export function inBooksFrom(a, txns) {
+  let x = a;
+  const own = txns.find((t) => t.assetId === x.id && t.type === "ACQUISITION");
+  if (own) return own.date;
+  const split = txns.find((t) => t.assetId === x.id && t.type === "SPLIT_IN");
+  const parent = split && txns.find((t) => t.assetId === split.fromAssetId && t.type === "ACQUISITION");
+  return parent?.date || a.date;
+}
+// Reverse the latest depreciation run (wrong life, wrong class, asset added late) so it can be run again.
+export async function reverseRun(s, id, b) {
+  const run = await s.get("faDepreciationRuns", id);
+  if (run.status !== "POSTED") fail("This run is already reversed", 409);
+  const reason = text(b.reason, "Reason", 500);
+  const later = (await s.all("faDepreciationRuns")).filter((r) => r.status === "POSTED" && r.period > run.period);
+  const txns = await s.all("faTransactions"), assets = [];
+  for (const l of run.lines) {
+    const a = await s.get("assets", l.assetId);
+    if (later.some((r) => r.lines.some((x) => x.assetId === a.id))) fail(`${a.code} has depreciation after ${run.period}; reverse the later run first`, 409);
+    if (a.status === "DISPOSED" || txns.some((t) => t.assetId === a.id && t.id > run.id && ["DISPOSAL", "SPLIT_OUT", "SPLIT_IN"].includes(t.type))) fail(`${a.code} was disposed or split after this run, so the run cannot be reversed`, 409);
+    assets.push([a, l.amountMinor]);
+  }
+  const when = iso(b.date || run.date);
+  if (when < run.date) fail("The reversal cannot be dated before the run");
+  const j = await d.journal(s, when, `Reverse depreciation ${run.number} ${run.period}: ${reason}`, d.mirror((await s.get("journals", run.journalId)).lines), "DEPRECIATION_REVERSAL", run.id);
+  for (const [a, amount] of assets) {
+    const prior = txns.filter((t) => t.assetId === a.id && t.type === "DEPRECIATION" && t.runId !== run.id && t.date < run.date).map((t) => t.date).sort().at(-1) || null;
+    await faTxn(s, a.id, "DEPRECIATION_REVERSAL", when, -amount, { journalId: j.id, runId: run.id, reason });
+    await s.set("assets", a.id, { accumulatedMinor: a.accumulatedMinor - amount, lastDepreciatedThrough: prior, depreciationMonths: (a.depreciationMonths || []).filter((m) => m !== run.period), status: "ACTIVE" });
+  }
+  await s.audit("DEPRECIATION_RUN_REVERSED", run.id, { reason });
+  return s.set("faDepreciationRuns", run.id, { status: "REVERSED", reversalJournalId: j.id, reversalDate: when, reversalReason: reason });
+}
 export async function faReport(s, q) {
   const asOf = iso(q.asOf || new Date().toISOString());
-  const classes = await s.all("assetCategories"), assets = (await s.all("assets")).filter((a) => a.date <= asOf && a.status !== "VOID");
-  const txns = await s.all("faTransactions");
-  const acc = (a) => txns.filter((t) => t.assetId === a.id && t.date <= asOf && ["DEPRECIATION", "OPENING_DEPRECIATION"].includes(t.type)).reduce((n, t) => n + t.amountMinor, 0);
+  const classes = await s.all("assetCategories"), txns = await s.all("faTransactions");
+  const assets = (await s.all("assets")).filter((a) => inBooksFrom(a, txns) <= asOf && a.status !== "VOID");
+  const acc = (a) => accumulatedAt(a, txns, asOf);
   const disposed = (a) => a.status === "DISPOSED" && a.disposalDate <= asOf;
   const cls = (a) => classes.find((c) => c.id === a.categoryId) || {};
   const kind = q.kind || "register";
@@ -514,14 +557,15 @@ export async function faReport(s, q) {
       return { code: a.code, name: a.name, className: cls(a).name, acquired: a.date, inService: a.depreciationStartDate || a.date, location: [a.location, a.department].filter(Boolean).join(" / "), custodian: a.custodian, quantity: a.quantity || 1, usefulLifeMonths: a.usefulLifeMonths, costMinor: gone ? 0 : a.costMinor, accumulatedMinor: gone ? 0 : ad, netBookValueMinor: gone ? 0 : a.costMinor - ad, status: gone ? "DISPOSED" : a.status };
     });
   if (kind === "by-gl") {
-    const out = [];
-    for (const c of classes) {
-      const live = assets.filter((a) => a.categoryId === c.id && a.status !== "DRAFT" && !disposed(a));
-      const cost = live.reduce((n, a) => n + a.costMinor, 0), dep = live.reduce((n, a) => n + Math.min(acc(a), a.costMinor), 0);
-      const glCost = await glBalance(s, [c.assetAccountId], asOf), glDep = -(await glBalance(s, [c.accumulatedAccountId], asOf));
-      out.push({ className: c.name, account: "Cost", subledgerMinor: cost, glMinor: glCost, differenceMinor: glCost - cost });
-      out.push({ className: c.name, account: "Accumulated depreciation", subledgerMinor: dep, glMinor: glDep, differenceMinor: glDep - dep });
-    }
+    // one row per ledger account: classes that share an account are compared together
+    const out = [], names = new Map((await s.all("accounts")).map((x) => [x.id, `${x.code} ${x.name}`]));
+    for (const [label, key, value, sign] of [["Cost", "assetAccountId", (x) => x.costMinor, 1], ["Accumulated depreciation", "accumulatedAccountId", (x) => Math.min(acc(x), x.costMinor), -1]])
+      for (const id of [...new Set(classes.map((c) => c[key]).filter(Boolean))]) {
+        const mine = classes.filter((c) => c[key] === id);
+        const sub = assets.filter((x) => mine.some((c) => c.id === x.categoryId) && x.status !== "DRAFT" && !disposed(x)).reduce((n, x) => n + value(x), 0);
+        const gl = sign * (await glBalance(s, [id], asOf));
+        if (sub || gl) out.push({ className: mine.map((c) => c.name).join(", "), account: `${label} – ${names.get(id) || ""}`, subledgerMinor: sub, glMinor: gl, differenceMinor: gl - sub });
+      }
     return out;
   }
   if (kind === "schedule") {
@@ -606,6 +650,8 @@ export async function voidCashTransaction(s, id, b) {
   const receipt = t.direction === "RECEIPT";
   const j = await d.journal(s, when, `Void ${t.number}: ${reason}`, [lineSide(bank.glAccountId, t.amountMinor, !receipt), lineSide(t.offsetAccountId, t.amountMinor, receipt)], "CASH_TRANSACTION_REVERSAL", t.id);
   await s.audit("CASH_TRANSACTION_VOIDED", t.id);
+  await bankReference.assertJournalMutable(s, t.journalId);
+  await bankReference.offsetPair(s, t.journalId, j.id, when);
   return s.set("cashTransactions", t.id, { status: "VOIDED", voidJournalId: j.id, voidReason: reason, voidDate: when });
 }
 export async function saveFundTransfer(s, b) {
@@ -671,23 +717,16 @@ export async function ageing(s, q) {
   const labels = ["Current", ...edges.map((e, i) => `${i ? edges[i - 1] + 1 : 1}-${e}`), `Over ${edges.at(-1)}`];
   const parties = await s.all(ar ? "customers" : "suppliers");
   const rows = new Map();
-  for (const x of await s.all("documents", { kind: ar ? "AR_INVOICE" : "AP_BILL" })) {
-    if (x.status !== "POSTED" || !(x.outstandingMinor > 0) || x.date > asOf) continue;
-    const p = parties.find((y) => y.id === x.partyId) || {};
-    const r = rows.get(p.id) || { code: p.code, name: p.name, ...Object.fromEntries(labels.map((l) => [l, 0])), totalMinor: 0, unappliedMinor: 0 };
-    const late = days(asOf, x.dueDate || x.date);
+  const open = await subledger.openItems(s, ar ? "AR" : "AP", asOf);
+  const rowOf = (id) => { const p = parties.find((y) => y.id === id) || { id }; if (!rows.has(p.id)) rows.set(p.id, { code: p.code, name: p.name, ...Object.fromEntries(labels.map((l) => [l, 0])), totalMinor: 0, creditMemosMinor: 0, prepaymentsMinor: 0, unappliedMinor: 0 }); return rows.get(p.id); };
+  for (const x of open.documents) {
+    const r = rowOf(x.partyId), late = days(asOf, x.dueDate || x.date);
     const bucket = late <= 0 ? "Current" : labels[1 + edges.findIndex((e) => late <= e)] || labels.at(-1);
-    r[bucket] += x.outstandingMinor;
+    r[late > edges.at(-1) ? labels.at(-1) : bucket] += x.outstandingMinor;
     r.totalMinor += x.outstandingMinor;
-    rows.set(p.id, r);
   }
-  for (const c of [...(await s.all("credits", { kind: ar ? "AR_CREDIT" : "AP_CREDIT" })), ...(await s.all("advances", { kind: ar ? "AR_ADVANCE" : "AP_ADVANCE" }))]) {
-    if (!(c.availableMinor > 0) || c.date > asOf) continue;
-    const p = parties.find((y) => y.id === c.partyId) || {};
-    const r = rows.get(p.id) || { code: p.code, name: p.name, ...Object.fromEntries(labels.map((l) => [l, 0])), totalMinor: 0, unappliedMinor: 0 };
-    r.unappliedMinor += c.availableMinor;
-    rows.set(p.id, r);
-  }
+  for (const c of open.credits) { const r = rowOf(c.partyId); r.creditMemosMinor += c.availableMinor; r.unappliedMinor += c.availableMinor; }
+  for (const c of open.advances) { const r = rowOf(c.partyId); r.prepaymentsMinor += c.availableMinor; r.unappliedMinor += c.availableMinor; }
   return { labels, rows: [...rows.values()].map((r) => ({ ...r, netMinor: r.totalMinor - r.unappliedMinor })).sort((a, b) => b.totalMinor - a.totalMinor) };
 }
 // Subledger vs GL, per control account (AR or AP balance by GL account).
@@ -700,9 +739,9 @@ export async function balanceByGl(s, q) {
   for (const id of ids) {
     const a = await s.get("accounts", id);
     const mine = new Set(parties.filter((p) => p.controlAccountId === id).map((p) => p.id));
-    const docs = (await s.all("documents", { kind: ar ? "AR_INVOICE" : "AP_BILL" })).filter((x) => x.status === "POSTED" && mine.has(x.partyId) && x.date <= asOf);
-    const open = docs.reduce((n, x) => n + (x.outstandingMinor || 0), 0);
-    const credits = (await s.all("credits", { kind: ar ? "AR_CREDIT" : "AP_CREDIT" })).filter((c) => mine.has(c.partyId) && c.date <= asOf).reduce((n, c) => n + (c.availableMinor || 0), 0);
+    const items = await subledger.openItems(s, ar ? "AR" : "AP", asOf);
+    const open = items.documents.filter((x) => mine.has(x.partyId)).reduce((n, x) => n + x.outstandingMinor, 0);
+    const credits = items.credits.filter((c) => mine.has(c.partyId)).reduce((n, c) => n + c.availableMinor, 0);
     const gl = (ar ? 1 : -1) * (await glBalance(s, [id], asOf));
     out.push({ account: `${a.code} ${a.name}`, parties: mine.size, openDocumentsMinor: open, unappliedCreditsMinor: credits, subledgerMinor: open - credits, glMinor: gl, differenceMinor: gl - (open - credits) });
   }

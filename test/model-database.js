@@ -7,7 +7,9 @@ function match(row, query) {
     if (v && typeof v === "object" && !Array.isArray(v)) {
       if ("$in" in v) return v.$in.includes(x);
       if ("$type" in v) return typeof x === v.$type;
-      if ("$ne" in v) return x !== v.$ne;
+      if ("$ne" in v) return Array.isArray(x) ? !x.includes(v.$ne) : x !== v.$ne;
+      if (["$lte", "$lt", "$gte", "$gt"].some((k) => k in v)) return x != null && (!("$lte" in v) || x <= v.$lte) && (!("$lt" in v) || x < v.$lt) && (!("$gte" in v) || x >= v.$gte) && (!("$gt" in v) || x > v.$gt);
+      if ("$nin" in v) return !v.$nin.includes(x);
     }
     return Array.isArray(x) ? x.includes(v) : x === v;
   });
@@ -60,6 +62,7 @@ export function modelDatabase() {
       records(name).push(row);
       return { insertedId: row._id };
     },
+    async insertMany(list) { for (const one of list) await this.insertOne(one); },
     async countDocuments(q = {}) {
       return records(name).filter((r) => match(r, q)).length;
     },
@@ -124,8 +127,9 @@ export function modelDatabase() {
       row[k] = (row[k] || 0) + v;
     for (const [k, v] of Object.entries(u.$addToSet || {})) {
       row[k] ??= [];
-      if (!row[k].includes(v)) row[k].push(v);
+      for (const one of v?.$each || [v]) if (!row[k].includes(one)) row[k].push(one);
     }
+    for (const [k, v] of Object.entries(u.$pull || {})) row[k] = (row[k] || []).filter((x) => x !== v);
   }
   const makeDb = (dbName, prefix) => ({
     databaseName: dbName,

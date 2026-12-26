@@ -1,4 +1,4 @@
-// KRUXUS 2.4 in the browser: data-driven segment dashboards, the GL register,
+// KRUXUS 2.5 in the browser: data-driven segment dashboards, the GL register,
 // GL entries on an AR invoice and the journal → source document link.
 // Usage: npm run build && PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node test/ui24.mjs
 import { mkdir } from "node:fs/promises";

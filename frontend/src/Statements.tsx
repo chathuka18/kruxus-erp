@@ -1,6 +1,8 @@
 // Financial statements in standard formats: P&L by function, classified balance sheet
 // and trial balance. Live from the ledger, with comparatives, sub-account roll-up,
 // drill-down to the general ledger and Excel / PDF / print output.
+import { yearOf, yearRange } from "./fiscal";
+import { PeriodRange } from "./Fiscal";
 import React, { useEffect, useState } from "react";
 import { api, day, Row } from "./client";
 import { exportExcel, exportPdf, ExportRowStyle } from "./exporters";
@@ -11,27 +13,25 @@ const fmtAmt = (n: number) => {
   const s = v.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return n < 0 ? `(${s})` : s;
 };
-const presets = (today: string) => {
+const presets = (today: string, company: Row) => {
   const y = today.slice(0, 4), m = today.slice(0, 7);
   const q = Math.floor((Number(today.slice(5, 7)) - 1) / 3);
   const qs = `${y}-${String(q * 3 + 1).padStart(2, "0")}-01`;
   const end = (s: string) => { const d = new Date(s + "T00:00:00Z"); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
   const lm = new Date(m + "-01T00:00:00Z"); lm.setUTCMonth(lm.getUTCMonth() - 1);
   const lms = lm.toISOString().slice(0, 10);
-  // Sri Lankan fiscal year: 1 April – 31 March.
-  const fyStart = Number(today.slice(5, 7)) >= 4 ? `${y}-04-01` : `${Number(y) - 1}-04-01`;
+  const fy = yearOf(company, today), now = yearRange(company, fy), last = yearRange(company, fy - 1);
   return {
     "This month": [m + "-01", today], "Last month": [lms, end(lms)], "This quarter": [qs, today],
-    "Calendar year to date": [y + "-01-01", today], "Fiscal year to date (Apr–Mar)": [fyStart, today],
-    "Last calendar year": [`${Number(y) - 1}-01-01`, `${Number(y) - 1}-12-31`],
+    "Financial year to date": [now.from, today], "Financial year": [now.from, now.to], "Last financial year": [last.from, last.to],
   } as Record<string, [string, string]>;
 };
 type Line = { id: any; code: string; name: string; level: number; values: number[]; own?: number[]; children: Line[]; computed?: boolean };
 
 export function Statements({ company, initial }: { company: Row; initial?: string }) {
   const [kind, setKind] = useState(initial || "profit-loss");
-  const t = day(), ps = presets(t);
-  const [from, setFrom] = useState(ps["Calendar year to date"][0]), [to, setTo] = useState(t);
+  const t = day(), ps = presets(t, company);
+  const [from, setFrom] = useState(ps["Financial year to date"][0]), [to, setTo] = useState(t);
   const [compare, setCompare] = useState("none"), [showZero, setShowZero] = useState(false), [detail, setDetail] = useState(true);
   const [r, setR] = useState<Row | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<any>>(new Set());
@@ -91,6 +91,7 @@ export function Statements({ company, initial }: { company: Row; initial?: strin
       </div>
       <div className="card statement-toolbar">
         <label>Period<select aria-label="Period preset" value="" onChange={(e) => { const p = ps[e.target.value]; if (p) { setFrom(p[0]); setTo(p[1]); } }}><option value="">Choose a preset…</option>{Object.keys(ps).map((k) => <option key={k}>{k}</option>)}</select></label>
+        <PeriodRange label="Fiscal period" company={company} from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} />
         {kind !== "balance-sheet" && <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>}
         <label>{kind === "balance-sheet" ? "As at" : "To"}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         {kind !== "trial-balance" && <label>Compare<select aria-label="Compare" value={compare} onChange={(e) => setCompare(e.target.value)}><option value="none">No comparison</option><option value="prior-period">Previous period</option><option value="prior-year">Same period last year</option><option value="monthly">Month by month</option></select></label>}

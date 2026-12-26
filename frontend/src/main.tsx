@@ -20,10 +20,19 @@ import { SearchBox } from "./SearchBox";
 import { workspaces } from "./WorkspaceNav";
 import { printCheque } from "./Cheque";
 import { BinStock } from "./Bins";
-import { AccountMapping, CompanyBranding, applyBrand, UserCompanyAccess } from "./Setup";
-import { TenantConsole, AccessCenter, Features, ApprovalMaps, MyApprovals, ApprovalPanel, approvalEntity, NotificationBell, Automation, Checklist, Cockpit } from "./Platform";
+import { AccountMapping, CompanyBranding, applyBrand } from "./Setup";
+import { AutoRec } from "./AutoRec";
+import { readable } from "./names";
+import { LinkContext, Lots, MultiPick, Sel } from "./Lookup";
+import { ask, AskHost, confirmAsk } from "./ask";
+import { FiscalCalendar, PeriodMonth, PeriodRange } from "./Fiscal";
+import { setFiscalCompany } from "./fiscal";
+import { AuditFile, AuditTrail } from "./Audit";
+import { VatReturns, PartyStatement, ChequeRegister } from "./Statutory";
+import { UsersAndRoles, CompanyPeople } from "./Users";
+import { TenantConsole, Features, ApprovalMaps, MyApprovals, ApprovalPanel, approvalEntity, NotificationBell, Automation, Checklist, Cockpit } from "./Platform";
 import { DataImport, DepreciationRun, ConvertPurchases, FaReports, WriteOff, Ageing, BalanceByGl, RunRecognition } from "./Structure";
-import { JobForm, BudgetForm, IouForm, TimesheetForm, IssueForm, AllocationForm, JobScreen, IouScreen, ProjectRecord, ProjectDashboard, ProjectReports, AccessGuide } from "./Projects";
+import { JobForm, BudgetForm, IouForm, TimesheetForm, IssueForm, AllocationForm, JobScreen, IouScreen, ProjectRecord, ProjectDashboard, ProjectReports } from "./Projects";
 import { columnsFor, enrich } from "./viewColumns";
 import { RecordView, AvailabilityLink, isPosted } from "./RecordView";
 import { SoInvoiceForm, BomForm, Sequences, BankRec } from "./ErpForms";
@@ -84,6 +93,8 @@ const optionText = (v: string) =>
   !v ? "—" : !v.includes("_") && v.length <= 4 ? v : v.split("_").map((w) => w.charAt(0) + w.slice(1).toLowerCase()).join(" ");
 // 2.3: record types whose new-record form takes attachments straight away.
 const ATTACHABLE = new Set(["documents", "orders", "credits", "settlements", "advances", "expenses", "cashTransactions", "requisitions", "fulfillments", "journals", "assets", "jobs", "customers", "suppliers", "items", "stockAdjustments"]);
+// masters that can be added from the field that needs them
+const QUICK = new Set(["customers", "suppliers", "items", "accounts", "warehouses", "bins", "taxRates", "branches", "costCenters", "customerClasses", "vendorClasses", "itemClasses", "paymentMethods", "entryTypes", "reasonCodes", "assetCategories", "deferralCodes", "unitsOfMeasure", "currencies", "bankAccounts", "resources", "jobCostCategories"]);
 function Form({
   kind,
   data,
@@ -105,7 +116,7 @@ function Form({
   defaults?: Row;
   manualNumber?: boolean;
 }) {
-  const fields = (schemas[kind] || []).filter((f) => !f.feature || !!data.controlSettings?.[0]?.[f.feature]);
+  const fields = (schemas[kind] || []).filter((f) => !(kind === "companies" && initial && ["fiscalYearStart", "setupMode"].includes(f.key)) && !f.feature || !!data.controlSettings?.[0]?.[f.feature]);
   const [values, setValues] = useState<Row>(() => {
     const v: Row = {
       date: day(),
@@ -126,6 +137,7 @@ function Form({
       accountType: "EXPENSE",
       normalBalance: "DEBIT",
       baseCurrency: currency,
+      fiscalYearStart: "4",
       preview: true,
       taxCategory: "VAT",
       warrantyMonths: 3,
@@ -166,13 +178,14 @@ function Form({
       if (f.type === "money")
         v[f.key] =
           initial?.[f.key] == null ? "" : String(Number(initial[f.key]) / 100);
+      else if (f.type === "percent") v[f.key] = v[f.key] == null || v[f.key] === "" ? "" : String(Number(v[f.key]) / 100);
+      else if (f.type === "multi") v[f.key] = initial?.[f.key] || [];
       else if (v[f.key] == null) v[f.key] = (NO_GL_DEFAULTS.has(kind) || (["customers", "suppliers"].includes(kind) && f.key === "controlAccountId") ? "" : defaults[f.key]) || "";
     }
     if (initial?.tags)
       v.tags = initial.tags
         .map((t: Row) => [t.tag, t.quantity, t.expiryDate || ""].join(","))
         .join("\n");
-    if (initial?.approverIds) v.approverIds = initial.approverIds.join(",");
     return v;
   });
   const [lines, setLines] = useState<Row[]>(
@@ -198,7 +211,7 @@ function Form({
       ],
   );
   const [allocations, setAllocations] = useState<Row>({}),
-    [grants, setGrants] = useState<Row[]>(() => [{ companyId: data.__companyId || (companies || [])[0]?.id || 0, roleIds: [] }]),
+    [people, setPeople] = useState<Row[]>([]),
     [files, setFiles] = useState<File[]>([]),
     [permissions, setPermissions] = useState<Row[]>(
       () => initial?.permissions || [],
@@ -229,11 +242,7 @@ function Form({
       !["rfqs", "supplierQuotes"].includes(kind) &&
       !String(values.kind).startsWith("AP") &&
       values.kind !== "PURCHASE";
-  const needsBankReference=['settlements','foreign-settlement','bank','journal','advances','pos','posSales','paymentPlans'].includes(kind)||kind.startsWith('action:');
-  const bankReferenceGenerated=(String(values.kind).startsWith('AP')&&(!values.paymentMethod||values.paymentMethod==='TRANSFER'))||(values.paymentMethod==='CHEQUE'&&String(values.kind).startsWith('AP'))||values.paymentMethod==='DIRECT_DEBIT'||kind==='bank'&&values.mode==='TRANSFER'&&(!values.paymentMethod||values.paymentMethod==='TRANSFER')||kind==='action:paymentPlans/pay'&&(!values.paymentMethod||values.paymentMethod==='TRANSFER');
-  const hasBankLines=kind==='journal'&&lines.some(l=>data.bankAccounts?.some((b:Row)=>b.glAccountId===Number(l.accountId)));
-  const isBankGl=data.bankAccounts?.some((b:Row)=>b.glAccountId===Number(values.cashAccountId));
-  const missingReference=needsBankReference&&!bankReferenceGenerated&&(['foreign-settlement','bank'].includes(kind)||(kind==='settlements'&&isBankGl))&&!String(values.bankRef||'').trim()||hasBankLines&&!String(values.bankRef||'').trim();
+  const chequeOut=values.paymentMethod==='CHEQUE'&&(String(values.kind).startsWith('AP')||values.direction==='DISBURSEMENT'||values.mode==='WITHDRAWAL');
   const [sourceTags, setSourceTags] = useState<Row>({});
   function lookup(f: Field) {
     return f.key === "partyId" ? (ar ? "customers" : "suppliers") : f.lookup;
@@ -306,9 +315,11 @@ function Form({
                     kind === "value-adjustment",
                 );
         else if (f.valueKey) v = v === "" ? null : String(v);
+        else if (f.type === "multi") { if (f.required && !v.length) throw Error(`${f.title || label(f.key)}: choose at least one`); }
         else if (f.lookup || f.key === "partyId")
           v = v === "" ? null : Number(v);
         else if (f.type === "number") v = v === "" ? 0 : Number(v);
+        else if (f.type === "percent") v = v === "" ? 0 : Math.round(Number(v) * 100);
         b[f.key] = v;
       }
       if (
@@ -323,16 +334,6 @@ function Form({
         ].includes(kind)
       )
         b.tags = allocationTags(values.tags);
-      if (kind === "rfqs")
-        b.supplierIds = String(values.supplierIds)
-          .split(",")
-          .map((v) => Number(v.trim()))
-          .filter(Boolean);
-      if (kind === "approvalPolicies")
-        b.approverIds = String(values.approverIds)
-          .split(",")
-          .map((v) => Number(v.trim()))
-          .filter(Boolean);
       if (isTrade)
         b.lines = lines.map((l) => ({
           itemId: l.itemId ? Number(l.itemId) : null,
@@ -428,7 +429,7 @@ function Form({
           });
         delete b.csv;
       }
-      if (kind === "users" && !initial) { b.permissions = []; b.access = grants.filter((g) => g.companyId && g.roleIds.length); }
+      if (kind === "companies" && !initial) b.people = people;
       if (files.length) {
         if (files.some((f) => f.size > 8 * 1024 * 1024)) throw Error("Each attachment must be 8 MB or smaller");
         b.__files = files;
@@ -457,7 +458,7 @@ function Form({
         <h2>
           {kind.startsWith("action:")
             ? `${label(kind.split("/")[1])} · ${title(kind.slice(7).split("/")[0])}`
-            : `${initial ? "Edit" : "New"} ${title(kind).replace(/s \((AR|AP)\)$/, " ($1)").replace(/ies$/, "y").replace(/ches$/, "ch").replace(/s$/, "")}`}
+            : `${initial ? "Edit" : "New"} ${title(kind).replace(/s \((AR|AP)\)$/, " ($1)").replace(/ies$/, "y").replace(/ches$/, "ch").replace(/ies$/, "y").replace(/s$/, "")}`}
         </h2>
         <button
           type="button"
@@ -470,16 +471,24 @@ function Form({
       </div>
       <fieldset disabled={busy}>
         <div className="editor-grid">
+          {fields.some((f) => f.key === "from") && fields.some((f) => f.key === "to") && <PeriodRange company={data.__company} from={values.from || ""} to={values.to || ""} onChange={(from, to) => setValues({ ...values, from, to })} />}
           {manualNumber && (
             <label><span>Document number</span><input aria-label="Document number" required value={values.number || ""} onChange={(e) => setValues({ ...values, number: e.target.value })} /></label>
           )}
-          {fields.filter(f=>!(f.key==='bankRef'&&bankReferenceGenerated)).map((f) => (
-            <label key={f.key}>
+          {fields.filter(f=>!(f.key==='bankRef'&&chequeOut)).map((f) => (
+            React.createElement(f.type === "multi" || f.key === "tags" ? "div" : "label", { key: f.key, className: f.type === "multi" || f.key === "tags" ? "field-block" : undefined }, <>
               <span>{f.title || label(f.key)}</span>
-              {f.type === "select" ? (
-                <select
+              {f.type === "multi" ? (
+                <MultiPick kind={lookup(f)} label={f.title || label(f.key)} value={values[f.key] || []} options={choices(f).map((r: Row) => ({ value: r.id, label: `${r.code || ""} ${r.name || ""}`.trim() }))} onChange={(v) => setValues({ ...values, [f.key]: v })} />
+              ) : f.type === "period" ? (
+                <PeriodMonth bare required={f.required} company={data.__company} label={f.title || label(f.key)} value={values[f.key] || ""} onChange={(v) => setValues({ ...values, [f.key]: v, ...(v && fields.some((x) => x.key === "date") ? { date: new Date(Date.UTC(Number(v.slice(0, 4)), Number(v.slice(5, 7)), 0)).toISOString().slice(0, 10) } : {}) })} />
+              ) : f.type === "textarea" && f.key === "tags" ? (
+                <Lots label={f.title || "Lots and serials"} value={values.tags || ""} known={(data.stockTags || []).filter((t: Row) => t.itemId === Number(values.itemId) && t.quantity4 > 0 && (!(values.fromWarehouseId || values.warehouseId) || t.warehouseId === Number(values.fromWarehouseId || values.warehouseId)))} onChange={(v) => setValues({ ...values, tags: v })} />
+              ) : f.type === "select" ? (
+                <Sel
+                  kind={optionList(f) ? undefined : lookup(f)}
                   aria-label={f.title || label(f.key)}
-                  required={f.required}
+                  required={f.required && !(f.key === "warehouseId" && isTrade && !lines.some((l) => data.items?.find((x: Row) => x.id === Number(l.itemId))?.itemType === "STOCK"))}
                   value={values[f.key] ?? ""}
                   disabled={
                     !!initial &&
@@ -508,14 +517,14 @@ function Form({
                 >
                   {!optionList(f)?.includes("") && <option value="">Choose…</option>}
                   {optionList(f)?.map((v) => (
-                    <option key={v} value={v}>{optionText(v)}</option>
+                    <option key={v} value={v}>{f.labels?.[v] || optionText(v)}</option>
                   ))}
                   {!optionList(f) && choices(f).map((r: Row) => (
                     <option key={r.id} value={f.valueKey ? r[f.valueKey] : r.id}>
-                      {r.code || r.number || r.id} — {r.name || r.description || r.number || r.date}
+                      {r.code || r.number || r.batchNumber || r.date || ""} — {r.name || r.fullName || r.description || r.memo || r.number || r.date}
                     </option>
                   ))}
-                </select>
+                </Sel>
               ) : f.type === "textarea" ? (
                 <textarea
                   aria-label={f.title||label(f.key)}
@@ -527,10 +536,9 @@ function Form({
               ) : (
                 <input
                   aria-label={f.title||label(f.key)}
-                  type={f.type === "money" ? "number" : f.type || "text"}
+                  type={["money", "percent"].includes(f.type || "") ? "number" : f.type || "text"}
                   step={f.type === "money" ? "0.01" : "any"}
                   required={f.required && !(initial && f.key === "password")}
-                  disabled={!!initial && f.key === "code"}
                   checked={
                     f.type === "checkbox" ? Boolean(values[f.key]) : undefined
                   }
@@ -548,7 +556,7 @@ function Form({
                   }
                 />
               )}
-            </label>
+            </>)
           ))}
         </div>
         {(isTrade || ["journal", "recurring"].includes(kind)) && (
@@ -585,7 +593,7 @@ function Form({
                     <tr key={i}>
                       {isTrade && (
                         <td>
-                          <select
+                          <Sel kind="items"
                             aria-label={`Item line ${i + 1}`}
                             value={l.itemId || ""}
                             onChange={(e) => {
@@ -615,7 +623,7 @@ function Form({
                                   {r.code} — {r.name}
                                 </option>
                               ))}
-                          </select>
+                          </Sel>
                         </td>
                       )}
                       <td>
@@ -650,7 +658,7 @@ function Form({
                       ))}
                       {isTrade && (
                         <td>
-                          <select
+                          <Sel kind="taxRates"
                             aria-label={`Tax line ${i + 1}`}
                             value={l.taxRateId || ""}
                             onChange={(e) =>
@@ -665,7 +673,7 @@ function Form({
                                   {r.code}
                                 </option>
                               ))}
-                          </select>
+                          </Sel>
                         </td>
                       )}
                       {isTrade && (
@@ -684,7 +692,7 @@ function Form({
                         </td>
                       )}
                       <td>
-                        <select
+                        <Sel kind="accounts"
                           aria-label={`Account line ${i + 1}`}
                           required
                           value={l.accountId || ""}
@@ -700,11 +708,11 @@ function Form({
                                 {a.code} — {a.name}
                               </option>
                             ))}
-                        </select>
+                        </Sel>
                       </td>
                       {["costCenterId", "branchId"].map((field) => (
                         <td key={field}>
-                          <select
+                          <Sel kind={field === "costCenterId" ? "costCenters" : "branches"}
                             aria-label={`${field === "costCenterId" ? "Cost center" : "Branch"} line ${i + 1}`}
                             value={l[field] || ""}
                             onChange={(e) =>
@@ -723,19 +731,17 @@ function Form({
                                   {r.code} — {r.name}
                                 </option>
                               ))}
-                          </select>
+                          </Sel>
                         </td>
                       ))}
                       {isTrade && (
                         <td>
-                          <textarea
-                            aria-label={`Lot serial allocations line ${i + 1}`}
-                            placeholder="Lot/serial,quantity,expiry per line"
+                          {l.itemId && data.items?.find((x: Row) => x.id === Number(l.itemId))?.itemType === "STOCK" && <Lots
+                            label={`Lots and serials line ${i + 1}`}
                             value={l.tagInput || ""}
-                            onChange={(e) =>
-                              updateLine(i, { tagInput: e.target.value })
-                            }
-                          />
+                            known={ar ? (data.stockTags || []).filter((t: Row) => t.itemId === Number(l.itemId) && t.quantity4 > 0 && (!values.warehouseId || t.warehouseId === Number(values.warehouseId))) : []}
+                            onChange={(v) => updateLine(i, { tagInput: v })}
+                          />}
                         </td>
                       )}
                       <td>
@@ -810,14 +816,7 @@ function Form({
                     })
                   }
                 />
-                <textarea
-                  aria-label={`Source tags ${i + 1}`}
-                  placeholder="Lot/serial,quantity,expiry per line"
-                  value={sourceTags[i] || ""}
-                  onChange={(e) =>
-                    setSourceTags({ ...sourceTags, [i]: e.target.value })
-                  }
-                />
+                <Lots label={`Lots and serials ${i + 1}`} value={sourceTags[i] || ""} onChange={(v) => setSourceTags({ ...sourceTags, [i]: v })} />
               </label>
             ))}
             <p>
@@ -831,7 +830,7 @@ function Form({
             <h3>Payment tenders</h3>
             {tenders.map((t, i) => (
               <div className="record-toolbar" key={i}>
-                <select
+                <Sel kind="accounts"
                   aria-label={`Tender account ${i + 1}`}
                   value={t.cashAccountId}
                   onChange={(e) =>
@@ -849,7 +848,7 @@ function Form({
                         {a.code} — {a.name}
                       </option>
                     ))}
-                </select>
+                </Sel>
                 <input
                   aria-label={`Tender amount ${i + 1}`}
                   type="number"
@@ -919,16 +918,14 @@ function Form({
             )}
           </>
         )}
-        {kind === "users" && !initial && (
-          <UserCompanyAccess companies={companies || []} currentId={data.__companyId} value={grants} onChange={setGrants} />
-        )}
+        {kind === "companies" && !initial && <CompanyPeople companyId={data.__companyId} value={people} onChange={setPeople} />}
       </fieldset>
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-      {bankReferenceGenerated&&<p className="muted">Bank reference: assigned on save</p>}
+      
       {!initial && views[kind]?.resource && ATTACHABLE.has(views[kind].resource) && (
         <div className="attach-drop">
           <label className="attach-label">
@@ -944,7 +941,7 @@ function Form({
           )}
         </div>
       )}
-      <button className="btn" disabled={busy||missingReference}>
+      <button className="btn" disabled={busy}>
         {busy
           ? "Saving…"
           : kind === "pos"
@@ -980,6 +977,7 @@ function App() {
     [menu, setMenu] = useState(false);
   const view = route.split("?")[0], routeQuery = new URLSearchParams(route.split("?")[1] || "");
   const searchRequest = useRef(0);
+  const [quick, setQuick] = useState<{ kind: string; done: (r: Row | null) => void }[]>([]);
   const [refreshing, setRefreshing] = useState(false), [loadedAt, setLoadedAt] = useState(0);
   const pendingPanel = useRef<any>(null);
   const [seqModes, setSeqModes] = useState<Row>({});
@@ -993,6 +991,7 @@ function App() {
       (p: Row) =>
         p.companyId === company?.id && p.moduleCode === module && p[action],
     );
+  const autoRun = useRef(new Set<number>());
   async function load(background = false) {
     if (!company) return;
     background ? setRefreshing(true) : setBusy(true);
@@ -1005,6 +1004,11 @@ function App() {
       setData(r);
       api("/erp/sequence-mode?companyId=" + company.id).then(setSeqModes).catch(() => {});
       setLoadedAt(Date.now());
+      // schedules that fell due run as soon as anyone opens the company
+      if (!background && !autoRun.current.has(company.id)) {
+        autoRun.current.add(company.id);
+        api("/automation/run-due", { companyId: company.id }).then((done: Row[]) => { if (done.length) { setNotice(done.map((d) => `${d.name}: ${d.message}`).join(" · ")); load(true); } }).catch(() => {});
+      }
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -1052,7 +1056,7 @@ function App() {
     if (user && company) {
       localStorage.setItem("kruxus_mern_company", String(company.id));
       (async () => {
-        if (user.role === "ADMIN" && (company.schemaVersion || 15) < 23) {
+        if (user.role === "ADMIN" && (company.schemaVersion || 15) < 25) {
           try {
             await api("/erp/upgrade", { companyId: company.id });
             setCompanies(await api("/companies"));
@@ -1089,8 +1093,8 @@ function App() {
       setCompanies(cs);
       setCompanyId(pick?.id);
       setUser(r.user);
-      if (!cs.length) setError("You have no company access yet. Ask your administrator to give you access and a role under Administration › Users & company access.");
-      else if (!withRoles.length) setNotice("You have access but no role in this company yet, so most screens are hidden. Ask your administrator to add a role.");
+      if (!cs.length) setError("No company has been assigned to your user yet. Ask your administrator to open Administration › Users and add a company.");
+      else if (!withRoles.length) setNotice("Your user has no role here yet, so most screens are hidden. Ask your administrator to add one under Administration › Users.");
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -1114,6 +1118,11 @@ function App() {
       load(true);
       return r;
     } catch (e: any) {
+      // the same reference and amount twice: a supervisor can keep both by saying why
+      if (/^Duplicate Bank Reference/.test(e.message) && !b.duplicateOverrideReason && can("BANKING", "canApprove")) {
+        const why = await ask({ title: "Already recorded", text: "The same reference and amount are already recorded in this account.", fields: [{ key: "reason", label: "Reason for keeping both", required: true }], ok: "Keep both" });
+        if (why) return perform(path, { ...b, duplicateOverrideReason: why.reason }, method);
+      }
       setError(e.message);
       throw e;
     } finally {
@@ -1171,14 +1180,6 @@ function App() {
       setCompanies(await api("/companies"));
       if (!panel?.record) setCompanyId(result.id);
     }
-    if (kind === "users" && !panel?.record) {
-      setPanel(null);
-      const msg = (result.companies || []).length ? `${result.fullName} can sign in to: ${result.companies.join(", ")}.` : `${result.fullName} was created without company access. Add them to a company role.`;
-      if (!(result.companies || []).length) navigate("users-access");
-      setTimeout(() => setNotice(msg), 60);
-      load(true);
-      return;
-    }
     if (result.preview) {
       setDetail(result);
       setNotice("Preview validated. No records were saved.");
@@ -1189,7 +1190,7 @@ function App() {
   }
   async function action(kind: string, r: Row, name: string) {
     if (name === "delete") {
-      if (!window.confirm(`Delete ${r.number || r.code || r.name || "this record"} permanently?`)) return;
+      if (!(await confirmAsk(`Delete ${r.number || r.code || r.name || "this record"}?`, "This cannot be undone.", "Delete", true))) return;
       try { await perform(`/data/${kind}/${r.id}`, { reason: "Deleted by user" }, "DELETE"); setDetail(null); } catch {}
       return;
     }
@@ -1199,36 +1200,29 @@ function App() {
         if (name === "test-print") { printCheque(await api(`/cheques/test/${r.id}?companyId=${company!.id}`)); return; }
         const c = await api(`/cheques/data?companyId=${company!.id}&sourceType=${kind}&id=${r.id}`);
         const again = c.prints.length > 0;
-        const reason = again ? window.prompt(`Cheque ${c.chequeNumber} was already printed ${c.prints.length} time(s). Reprinting needs banking approval rights and a reason (e.g. printer jam; keep the spoilt leaf):`) : "";
-        if (again && !reason) return;
-        const when = window.prompt(`Cheque ${c.chequeNumber} · ${c.payee} · ${c.amountFigures}\nCheque date (YYYY-MM-DD). Change it only for a post-dated cheque:`, c.date);
-        if (!when) return;
-        const crossed = window.confirm("Cross the cheque A/C PAYEE?\nOK = crossed (recommended), Cancel = open cheque");
-        const done = await perform("/cheques/print", { sourceType: kind, sourceId: r.id, chequeDate: when, crossed, reason: reason || undefined });
+        const v = await ask({ title: `${again ? "Reprint" : "Print"} cheque ${c.chequeNumber}`, text: `${c.payee}, ${c.amountFigures}${again ? `. Printed ${c.prints.length} time(s) already.` : ""}`, ok: "Print", fields: [{ key: "date", label: "Cheque date", type: "date", value: c.date, required: true }, { key: "crossed", label: "Cross A/C payee", type: "check", value: true }, ...(again ? [{ key: "reason", label: "Reason for the reprint", required: true }] : [])] });
+        if (!v) return;
+        const done = await perform("/cheques/print", { sourceType: kind, sourceId: r.id, chequeDate: v.date, crossed: !!v.crossed, reason: v.reason || undefined });
         printCheque(done);
       } catch (e: any) { setError(e.message); }
       return;
     }
     if (kind === "requisitions" && name === "order") {
-      const sups = (data.suppliers || []).filter((x: Row) => x.isActive !== false);
-      const answer = window.prompt(`Supplier code for the purchase order (${sups.slice(0, 8).map((x: Row) => x.code).join(", ")}${sups.length > 8 ? ", …" : ""})`);
-      if (!answer) return;
-      const sup = sups.find((x: Row) => String(x.code).toLowerCase() === answer.trim().toLowerCase() || String(x.name).toLowerCase() === answer.trim().toLowerCase());
-      if (!sup) { setError(`No active supplier with code "${answer}"`); return; }
-      try { const po = await perform(`/actions/requisitions/${r.id}/order`, { date: day(), supplierId: sup.id }); if (po?.id) setDetail({ ...po, __kind: "orders" }); } catch {}
+      const v = await ask({ title: `Order from ${r.number}`, ok: "Create order", fields: [{ key: "supplierId", label: "Supplier", type: "select", kind: "suppliers", required: true, options: (data.suppliers || []).filter((x: Row) => x.isActive !== false).map((x: Row) => ({ value: x.id, label: `${x.code} — ${x.name}` })) }, { key: "date", label: "Order date", type: "date", value: day(), required: true }] });
+      if (!v) return;
+      try { const po = await perform(`/actions/requisitions/${r.id}/order`, { date: v.date, supplierId: Number(v.supplierId) }); if (po?.id) setDetail({ ...po, __kind: "orders" }); } catch {}
       return;
     }
     if (kind === "productionBatches" && name === "complete") { setPanel({ kind: "custom:batch-complete", record: r }); return; }
     if (kind === "productionBatches" && name === "issue") {
-      const when = window.prompt(`Issue date for ${r.number} (YYYY-MM-DD). Stock moves RM → WIP and posts the journal.`, r.date || day());
-      if (!when) return;
-      try { await perform(`/actions/productionBatches/${r.id}/issue`, { date: when }); } catch {}
+      const v = await ask({ title: `Issue materials for ${r.number}`, ok: "Issue", fields: [{ key: "date", label: "Issue date", type: "date", value: r.date || day(), required: true }] });
+      if (v) try { await perform(`/actions/productionBatches/${r.id}/issue`, { date: v.date }); } catch {}
       return;
     }
     if (kind === "documents" && name === "post") {
       try { await perform(`/actions/documents/${r.id}/post`, {}); }
       catch (e: any) {
-        if (/credit limit/i.test(e.message) && can("SALES", "canApprove") && window.confirm(e.message + "\n\nPost with a credit-limit override? The override is logged.")) {
+        if (/credit limit/i.test(e.message) && can("SALES", "canApprove") && (await confirmAsk("Over the credit limit", e.message, "Post anyway"))) {
           try { await perform(`/actions/documents/${r.id}/post`, { overrideCreditLimit: true }); setError(""); } catch {}
         }
       }
@@ -1239,72 +1233,56 @@ function App() {
       return;
     }
     let b: Row = {};
+    const what = `${label(name)} ${r.number || r.batchNumber || r.code || r.name || ""}`.trim(), when = (l: string, v = day()) => ({ key: "date", label: l, type: "date" as const, value: v, required: true });
+    const stores = (data.warehouses || []).filter((w: Row) => w.isActive !== false).map((w: Row) => ({ value: w.id, label: `${w.code} — ${w.name}` }));
     if (["reverse", "reopen"].includes(name)) {
-      const reason = window.prompt("Reason for this correction");
-      if (!reason) return;
-      const when = window.prompt("Correction date (YYYY-MM-DD)", day());
-      if (!when) return;
-      b = { reason, date: when };
+      const v = await ask({ title: what, ok: label(name), fields: [{ key: "reason", label: "Reason", required: true }, when("Date")] });
+      if (!v) return;
+      b = v;
     }
-    if (name === "depreciate") {
-      const when = window.prompt("Depreciation date (YYYY-MM-DD)", day());
-      if (!when) return;
-      b.date = when;
+    if (name === "void" || name === "short-close") {
+      const v = await ask({ title: what, ok: label(name), danger: name === "void", fields: [{ key: "reason", label: "Reason", required: true }] });
+      if (!v) return;
+      b = v;
+    }
+    if (["depreciate", "run", "recognize"].includes(name)) {
+      const v = await ask({ title: what, ok: label(name), fields: [when(name === "depreciate" ? "Depreciate to" : "Run date")] });
+      if (!v) return;
+      b.date = v.date;
     }
     if (name === "convert") {
-      const date = window.prompt("Document date", day()),
-        dueDate = window.prompt("Due date", day()),
-        warehouseId = company && data.warehouses?.[0]?.id;
-      if (!date || !dueDate) return;
-      b = { date, dueDate, warehouseId };
+      const v = await ask({ title: what, ok: "Convert", fields: [when("Document date"), { ...when("Due date"), key: "dueDate" }, ...(stores.length ? [{ key: "warehouseId", label: "Warehouse", type: "select" as const, kind: "warehouses", options: stores, value: String(r.warehouseId || stores[0].value) }] : [])] });
+      if (!v) return;
+      b = { date: v.date, dueDate: v.dueDate, warehouseId: Number(v.warehouseId) || undefined };
     }
     if (name === "decide") {
-      const decision = window.prompt("Type APPROVE or REJECT", "APPROVE"),
-        reason = window.prompt("Decision reason");
-      if (!decision || !reason) return;
-      b = { decision, reason };
-    }
-    if (["run", "recognize"].includes(name)) {
-      const when = window.prompt("Run date (YYYY-MM-DD)", day());
-      if (!when) return;
-      b.date = when;
+      const v = await ask({ title: "Approval", ok: "Approve", fields: [{ key: "reason", label: "Comment", required: r.mode !== "MAP" }], also: [{ label: "Reject", value: "REJECT", danger: true, needs: ["reason"] }] });
+      if (!v) return;
+      b = { decision: v.choice || "APPROVE", reason: v.reason };
     }
     if (kind === "rfqs" && name === "select") {
-      const quotationId = window.prompt("Active supplier quotation ID"),
-        reason = window.prompt("Selection justification");
-      if (!quotationId || !reason) return;
-      b = { quotationId: Number(quotationId), reason, date: day() };
+      const quotes = (data.supplierQuotes || []).filter((x: Row) => x.rfqId === r.id && x.isActive !== false && x.status === "ACTIVE");
+      if (!quotes.length) return setError("No supplier has quoted for this request yet.");
+      const v = await ask({ title: what, ok: "Select", fields: [{ key: "quotationId", label: "Quotation", type: "select", required: true, options: quotes.map((x: Row) => ({ value: x.id, label: `${(data.suppliers || []).find((p: Row) => p.id === x.supplierId)?.name || ""} · ${x.reference} · ${money(x.totalMinor || 0, company!.baseCurrency)}` })) }, { key: "reason", label: "Reason for the choice", required: true }] });
+      if (!v) return;
+      b = { quotationId: Number(v.quotationId), reason: v.reason, date: day() };
     }
     if (kind === "repairs") {
       b.date = day();
       if (["diagnose", "accept", "quality-check", "handover"].includes(name)) {
-        const reason = window.prompt("Record findings or customer evidence");
-        if (!reason) return;
-        b.reason = reason;
+        const v = await ask({ title: what, ok: "Save", fields: [{ key: "reason", label: ({ diagnose: "Findings", accept: "Customer's acceptance", "quality-check": "Test results", handover: "Received by" } as Row)[name], type: "textarea", required: true }] });
+        if (!v) return;
+        b.reason = v.reason;
       }
       if (["quote", "labor"].includes(name)) {
-        const value = window.prompt("Amount in " + company!.baseCurrency);
-        if (!value) return;
-        try {
-          b.amountMinor = minor(value);
-        } catch (e: any) {
-          setError(e.message);
-          return;
-        }
+        const v = await ask({ title: what, ok: "Save", fields: [{ key: "amount", label: `Amount (${company!.baseCurrency})`, type: "money", min: 0, required: true }] });
+        if (!v) return;
+        try { b.amountMinor = minor(v.amount); } catch (e: any) { setError(e.message); return; }
       }
       if (name === "parts") {
-        const itemId = window.prompt("Stock item ID"),
-          warehouseId = window.prompt(
-            "Warehouse ID",
-            String(data.warehouses?.[0]?.id || ""),
-          ),
-          quantity = window.prompt("Quantity", "1");
-        if (!itemId || !warehouseId || !quantity) return;
-        Object.assign(b, {
-          itemId: Number(itemId),
-          warehouseId: Number(warehouseId),
-          quantity,
-        });
+        const v = await ask({ title: what, ok: "Issue", fields: [{ key: "itemId", label: "Item", type: "select", kind: "items", required: true, options: (data.items || []).filter((x: Row) => x.itemType === "STOCK" && x.isActive !== false).map((x: Row) => ({ value: x.id, label: `${x.code} — ${x.name}` })) }, { key: "warehouseId", label: "Warehouse", type: "select", kind: "warehouses", required: true, options: stores, value: String(stores[0]?.value || "") }, { key: "quantity", label: "Quantity", type: "number", min: 0, value: "1", required: true }] });
+        if (!v) return;
+        Object.assign(b, { itemId: Number(v.itemId), warehouseId: Number(v.warehouseId), quantity: String(v.quantity) });
       }
       if (name === "invoice") b.warehouseId = data.warehouses?.[0]?.id;
     }
@@ -1375,11 +1353,14 @@ function App() {
       (r: Row) => r.entityType === (view === "bank" ? "BANK" : "JOURNAL"),
     );
   if (vdef?.filter) rows = rows.filter(vdef.filter);
+  setFiscalCompany(company || null);
   rows = enrich(resource, rows, data);
+  const columns = company ? columnsFor(view, resource, company) : undefined;
+  if (!columns) rows = readable(rows, data, resource);
   const moduleFor = (kind: string, r?: Row): string => {
     if (views[kind] && views[kind].resource !== kind) return moduleFor(views[kind].resource, r || { kind: views[kind].defaults?.kind });
     if (kind.startsWith("ws-")) return "__ANY__";
-    const extra: Record<string, string> = { "account-mapping": "ACCOUNTING", "company-branding": "CONTROLS", chequeLayouts: "BANKING", chequePrints: "BANKING", tenants: "CONTROLS", "users-access": "CONTROLS", roles: "CONTROLS", features: "CONTROLS", approvalMaps: "CONTROLS", automationSchedules: "CONTROLS", implementation: "CONTROLS", customerClasses: "SALES", vendorClasses: "PURCHASES", paymentMethods: "BANKING", entryTypes: "BANKING", reasonCodes: "INVENTORY", itemClasses: "INVENTORY", deferralCodes: "FINANCE", cashTransactions: "BANKING", fundTransfers: "BANKING", arWriteOffs: "SALES", faTransactions: "ASSETS", faDepreciationRuns: "ASSETS", "fa-depreciation": "ASSETS", "fa-convert": "ASSETS", "fa-reports": "ASSETS", "ar-write-off": "SALES", "ar-ageing": "SALES", "ap-ageing": "PURCHASES", "ar-balance-gl": "SALES", "ap-balance-gl": "PURCHASES", "run-recognition": "FINANCE", "data-import": "CONTROLS", productionBatches: "INVENTORY", unitsOfMeasure: "INVENTORY", "stock-dashboard": "INVENTORY", dispatches: "INVENTORY", priceLists: "SALES", currencies: "FINANCE", statements: "REPORTS", "erp-reports": "REPORTS", "month-end": "REPORTS", "control-settings": "CONTROLS", sequences: "CONTROLS", "bank-rec": "BANKING", boms: "INVENTORY", "project-dashboard": "PROJECTS", "project-reports": "PROJECTS", jobs: "PROJECTS", jobBudgets: "PROJECTS", ious: "PROJECTS", timesheets: "PROJECTS", jobIssues: "PROJECTS", jobAllocations: "PROJECTS", resources: "PROJECTS", jobCostCategories: "PROJECTS", "access-guide": "CONTROLS", applications: String(r?.kind || "").startsWith("AP") ? "PURCHASES" : "SALES" };
+    const extra: Record<string, string> = { "account-mapping": "ACCOUNTING", "company-branding": "CONTROLS", chequeLayouts: "BANKING", chequePrints: "BANKING", tenants: "CONTROLS", "users-access": "CONTROLS", roles: "CONTROLS", features: "CONTROLS", approvalMaps: "CONTROLS", automationSchedules: "CONTROLS", implementation: "CONTROLS", customerClasses: "SALES", vendorClasses: "PURCHASES", paymentMethods: "BANKING", entryTypes: "BANKING", reasonCodes: "INVENTORY", itemClasses: "INVENTORY", deferralCodes: "FINANCE", cashTransactions: "BANKING", fundTransfers: "BANKING", arWriteOffs: "SALES", faTransactions: "ASSETS", faDepreciationRuns: "ASSETS", "fa-depreciation": "ASSETS", "fa-convert": "ASSETS", "fa-reports": "ASSETS", "ar-write-off": "SALES", "vat-returns": "FINANCE", "cheque-register": "BANKING", vatReturns: "FINANCE", "ar-statement": "SALES", "ap-statement": "PURCHASES", "ar-ageing": "SALES", "ap-ageing": "PURCHASES", "ar-balance-gl": "SALES", "ap-balance-gl": "PURCHASES", "run-recognition": "FINANCE", "data-import": "CONTROLS", productionBatches: "INVENTORY", unitsOfMeasure: "INVENTORY", "stock-dashboard": "INVENTORY", dispatches: "INVENTORY", priceLists: "SALES", currencies: "FINANCE", statements: "REPORTS", "audit-file": "REPORTS", "erp-reports": "REPORTS", "month-end": "REPORTS", "control-settings": "CONTROLS", sequences: "CONTROLS", "bank-rec": "BANKING", "bank-tick": "BANKING", mailOutbox: "CONTROLS", boms: "INVENTORY", "project-dashboard": "PROJECTS", "project-reports": "PROJECTS", jobs: "PROJECTS", jobBudgets: "PROJECTS", ious: "PROJECTS", timesheets: "PROJECTS", jobIssues: "PROJECTS", jobAllocations: "PROJECTS", resources: "PROJECTS", jobCostCategories: "PROJECTS", applications: String(r?.kind || "").startsWith("AP") ? "PURCHASES" : "SALES" };
     if (extra[kind]) return extra[kind];
     return legacyModule(kind, r);
   };
@@ -1427,7 +1408,7 @@ function App() {
                         "bins", "bin-move", "bin-stock", "binMoves", "stockAdjustments",
                       ].includes(kind)
                     ? "INVENTORY"
-                    : ["accounts", "periods", "journals", "journal"].includes(
+                    : ["accounts", "periods", "yearCloses", "journals", "journal"].includes(
                           kind,
                         )
                       ? "ACCOUNTING"
@@ -1451,7 +1432,6 @@ function App() {
                                 "costCenters",
                                 "users",
                                 "approvals",
-                                "approvalPolicies",
                                 "audit",
                               ].includes(kind)
                             ? "CONTROLS"
@@ -1584,7 +1564,8 @@ function App() {
             }[r.status] || []
           ).map(b)}
         {write && kind === "productionBatches" && ["DRAFT", "IN_PROGRESS"].includes(r.status) && b(r.status === "DRAFT" ? "issue" : "complete")}
-        {write && kind === "productionBatches" && r.status === "DRAFT" && b("cancel")}
+        {write && kind === "productionBatches" && (r.status === "DRAFT" || (r.status === "IN_PROGRESS" && can("INVENTORY", "canApprove"))) && b("cancel")}
+        {write && kind === "productionBatches" && r.status === "COMPLETED" && can("INVENTORY", "canApprove") && b("reopen")}
         {write && kind === "priceLists" && r.status === "DRAFT" && can("SALES", "canApprove") && b("approve")}
         {write && kind === "priceLists" && r.status === "DRAFT" && b("cancel")}
         {write && kind === "orders" && r.kind === "PURCHASE" && ["CONFIRMED", "PARTIAL"].includes(r.status) && b("short-close")}
@@ -1618,7 +1599,6 @@ function App() {
             "taxRates",
             "bankAccounts",
             "assetCategories",
-            "approvalPolicies",
             "documents",
             "orders",
             "users",
@@ -1695,21 +1675,19 @@ function App() {
           kind === "approvals" &&
           r.status === "PENDING" &&
           b("decide")}
-        {write &&
-          kind === "periods" &&
-          b(r.status === "OPEN" ? "close" : "reopen")}
         {write && kind === "assets" && r.status === "DRAFT" && b("capitalize")}
         {write && kind === "assets" && r.status === "ACTIVE" && b("depreciate")}
         {write && kind === "assets" && ["ACTIVE", "FULLY_DEPRECIATED"].includes(r.status) && <>{b("dispose")}{b("transfer")}{Number(r.quantity || 1) > 1 && b("split")}</>}
         {can("BANKING", "canWrite") && ((kind === "settlements" && r.kind === "AP_PAYMENT" && r.status === "POSTED") || (kind === "cashTransactions" && r.status === "RELEASED" && r.direction === "DISBURSEMENT")) && r.paymentMethod === "CHEQUE" && b("print-cheque", r.chequePrintCount ? "Reprint cheque" : "Print cheque")}
         {write && kind === "chequeLayouts" && b("test-print", "Test print")}
         {write && kind === "stockAdjustments" && r.status === "DRAFT" && <>{b("post")}{b("cancel")}</>}
+        {write && ["credits", "advances", "applications"].includes(kind) && r.status !== "REVERSED" && r.status !== "DRAFT" && !r.settlementId && b("reverse")}
+        {write && kind === "faDepreciationRuns" && r.status === "POSTED" && can("ASSETS", "canApprove") && b("reverse")}
         {write && kind === "cashTransactions" && r.status === "DRAFT" && b("release")}
         {write && kind === "cashTransactions" && r.status === "RELEASED" && b("void")}
         {write && kind === "bankLines" && r.status === "UNMATCHED" && (
           <>
-            {b("candidates")}
-            {b("match")}
+            <button className="btn secondary" onClick={() => navigate("bank-rec")}>Bank reconciliation</button>
           </>
         )}
         {write &&
@@ -1766,6 +1744,12 @@ function App() {
         onDelete={() => action(kind, live, "delete")} />
     );
   }
+  // a record named on another screen: from what is loaded, or fetched when it is not
+  async function openRecord(kind: string, id: number) {
+    let r = (data[kind] || []).find((x: Row) => x.id === id);
+    if (!r) try { r = ((await api(`/data/${kind}?companyId=${company!.id}`)) as Row[]).find((x) => x.id === id); } catch (e: any) { setError(e.message); return; }
+    if (r) setDetail({ ...r, __kind: kind }); else setError("This record no longer exists.");
+  }
   function renderPanel() {
     if (!panel) return null;
     const k = panel.kind, vd = views[k];
@@ -1793,7 +1777,7 @@ function App() {
       <Form
         key={`${k}-${panel.record?.id || "new"}-${company?.id}`}
         kind={k}
-        data={{ ...data, __companyId: company?.id }}
+        data={{ ...data, __companyId: company?.id, __company: company }}
         initial={panel.record?.id ? panel.record : undefined}
         defaults={{ ...(vd?.defaults || {}), ...(panel.record && !panel.record.id ? panel.record : {}) }}
         manualNumber={!panel.record?.id && seqModes[sequenceFor(k, { ...(vd?.defaults || {}), ...(panel.record || {}) })] === "MANUAL"}
@@ -1813,7 +1797,6 @@ function App() {
     if (["repairs", "repairReservations", "warrantyClaims", "ws-repairs"].includes(id)) return flags.enableService !== true;
     if (id === "dispatches") return off("enableDispatch") && flags.invoiceStockMode !== "ON_GIN";
     if (["ws-projects", "project-dashboard", "project-reports", "jobs", "jobBudgets", "ious", "timesheets", "jobIssues", "jobAllocations", "resources", "jobCostCategories"].includes(id)) return flags.enableProjects !== true;
-    if (id === "access-guide") return user?.role !== "ADMIN";
     if (id === "tenants") return user?.role !== "ADMIN" || (user?.tenant || "main") !== "main";
     if (["ws-fixed-assets", "assets", "assetCategories", "fa-depreciation", "fa-convert", "fa-reports", "faTransactions", "faDepreciationRuns"].includes(id)) return off("enableFixedAssets");
     if (["rfqs", "supplierQuotes", "procurementAwards"].includes(id)) return off("enableBidding");
@@ -1839,6 +1822,7 @@ function App() {
   const reportOk = (d: string) => can("REPORTS") && (REPORT_AREA[d] ? can(REPORT_AREA[d]) : financeReader());
   const allowed = (id: string) => {
     if (id.startsWith("erp-reports?d=")) return reportOk(id.slice("erp-reports?d=".length));
+    if (id === "audit-file") return (can("FINANCE") || can("CONTROLS")) && can("REPORTS");
     if (id.startsWith("gl-register")) return financeReader() && can("REPORTS");
     if (["fin-statements", "erp-statements", "ledger", "month-end", "reports"].includes(id) && !financeReader()) return false;
     return !featureOff(id) && allowedBase(id);
@@ -1882,7 +1866,22 @@ function App() {
       </div>
     );
   if (!company) return <p className="loading">Loading company…</p>;
+  const link = {
+    data, currency: company.baseCurrency,
+    canCreate: (k: string) => QUICK.has(k) && !!schemas[k] && allowed(k) && can(moduleFor(k), "canWrite"),
+    create: (k: string) => new Promise<Row | null>((done) => setQuick((q) => [...q, { kind: k, done }])),
+  };
   return (
+    <LinkContext.Provider value={link}>
+    <AskHost />
+    {quick.map((q, i) => (
+      <div className="grid-modal-backdrop quick" key={i} onKeyDown={(e) => e.key === "Escape" && !(e.target as HTMLElement).closest(".finder") && (setQuick(quick.slice(0, i)), q.done(null))}>
+        <div className="grid-modal quick-form" role="dialog" aria-modal="true" aria-label={`New ${title(q.kind)}`}>
+          <Form kind={q.kind} data={{ ...data, __companyId: company.id, __company: company }} currency={company.baseCurrency} onCancel={() => { setQuick(quick.slice(0, i)); q.done(null); }}
+            onSave={async (b) => { delete b.__files; const r = await api("/data/" + q.kind, { ...b, companyId: company.id }); await load(true); setQuick(quick.slice(0, i)); setTimeout(() => q.done(r), 0); }} />
+        </div>
+      </div>
+    ))}
     <div className="app-shell">
       <aside className={"sidebar " + (menu ? "open" : "")}>
         <div className="brand">
@@ -1892,7 +1891,7 @@ function App() {
           </div>
         </div>
         <WorkspaceNav view={view} scope={`kruxus:${user.id}:${company?.id}`} allowed={allowed}/>
-        <div className="sidebar-foot">KRUXUS 2.4{refreshing ? " · refreshing…" : ""}</div>
+        <div className="sidebar-foot">KRUXUS 2.7{refreshing ? " · refreshing…" : ""}</div>
       </aside>
       <main>
         <header className="topbar">
@@ -1941,9 +1940,8 @@ function App() {
             </div>
             <div className="record-actions">
               <button className="btn secondary screen-tool" title="Refresh" aria-label="Refresh" disabled={busy} onClick={() => load()}><UiIcon name="refresh"/><span>Refresh</span></button>
-              {!detail && (schemas[view] || vdef?.custom) && view !== "bill-from-grn" &&
+              {!detail && view !== "users" && (schemas[view] || vdef?.custom) && view !== "bill-from-grn" &&
                 (can(moduleFor(view), "canWrite") ||
-                  (view === "users" && user.role === "ADMIN") ||
                   (["documents", "orders", "settlements"].includes(view) &&
                     can("PURCHASES", "canWrite"))) && (
                   <button
@@ -1954,7 +1952,7 @@ function App() {
                       setPanel({ kind: view });
                     }}
                   >
-                    <UiIcon name="plus"/><span>New {title(view).replace(/s \((AR|AP)\)$/, " ($1)").replace(/ches$/, "ch").replace(/s$/, "")}</span>
+                    <UiIcon name="plus"/><span>New {title(view).replace(/s \((AR|AP)\)$/, " ($1)").replace(/ches$/, "ch").replace(/ies$/, "y").replace(/s$/, "")}</span>
                   </button>
                 )}
             </div>
@@ -2041,7 +2039,7 @@ function App() {
               {company && data.features && !["dashboard", "search", "my-approvals"].includes(view) && !view.startsWith("ws-") && !allowed(route.startsWith("erp-reports") ? route : view) ? (
                 <div className="card">
                   <h2>Not available</h2>
-                  <p>{featureOff(view) ? `This area is switched off for ${company.name}. An administrator can switch it on under Administration › Features, if your licence includes it.` : `Your roles in ${company.name} do not include this screen. Ask your administrator to add a role under Administration › Users & company access.`}</p>
+                  <p>{featureOff(view) ? `This area is switched off for ${company.name}. An administrator can switch it on under Administration › Features, if your licence includes it.` : `Your roles in ${company.name} do not include this screen. Ask your administrator to add a role under Administration › Users.`}</p>
                   <button className="btn secondary" onClick={() => navigate("dashboard")}>Back to dashboard</button>
                 </div>
               ) : view.startsWith("ws-") ? (
@@ -2050,8 +2048,14 @@ function App() {
                 <TenantConsole />
               ) : view === "bin-stock" ? (
                 <BinStock company={company!} data={data} onMove={can("INVENTORY", "canWrite") ? () => navigate("bin-move") : undefined} />
-              ) : view === "users-access" || view === "roles" ? (
-                <AccessCenter company={company!} data={data} perform={perform} />
+              ) : view === "periods" ? (
+                <FiscalCalendar key={company!.id} company={company!} data={data} perform={perform} canManage={can("ACCOUNTING", "canApprove")} isAdmin={user.role === "ADMIN"} onCompany={async () => setCompanies(await api("/companies"))} onJournal={(id) => openRecord("journals", id)} />
+              ) : view === "audit-file" ? (
+                <AuditFile key={company!.id} company={company!} onOpen={openRecord} />
+              ) : view === "audit" ? (
+                <AuditTrail key={company!.id} company={company!} onOpen={openRecord} />
+              ) : view === "users" || view === "users-access" || view === "roles" ? (
+                <UsersAndRoles company={company!} me={user} systemAdmin={user.role === "ADMIN"} initialTab={view === "roles" ? "roles" : "users"} onChanged={() => load(true)} />
               ) : view === "gl-register" ? (
                 <GlRegister key={route} company={company!} data={data} query={routeQuery} onOpen={(k, r) => setDetail({ ...((data[k] || []).find((x: Row) => x.id === r.id) || r), __kind: k })} />
               ) : view === "account-mapping" ? (
@@ -2076,6 +2080,12 @@ function App() {
                 <FaReports key={route} company={company!} initial={routeQuery.get("k") || undefined} />
               ) : view === "ar-write-off" ? (
                 <WriteOff company={company!} data={data} perform={perform} />
+              ) : view === "vat-returns" ? (
+                <VatReturns company={company!} perform={perform} canFile={can("FINANCE", "canApprove")} onJournal={(id) => setDetail({ ...((data.journals || []).find((x: Row) => x.id === id) || { id }), __kind: "journals" })} />
+              ) : view === "cheque-register" ? (
+                <ChequeRegister company={company!} canPrint={can("BANKING", "canWrite")} onOpen={(k, id) => setDetail({ ...((data[k] || []).find((x: Row) => x.id === id) || { id }), __kind: k })} onPrint={(k, id) => action(k, (data[k] || []).find((x: Row) => x.id === id) || { id }, "print-cheque")} />
+              ) : view === "ar-statement" || view === "ap-statement" ? (
+                <PartyStatement key={view} company={company!} data={data} side={view === "ar-statement" ? "AR" : "AP"} />
               ) : view === "ar-ageing" || view === "ap-ageing" ? (
                 <Ageing key={view} company={company!} side={view === "ap-ageing" ? "AP" : "AR"} />
               ) : view === "ar-balance-gl" || view === "ap-balance-gl" ? (
@@ -2093,6 +2103,8 @@ function App() {
               ) : view === "sequences" ? (
                 <Sequences company={company!} perform={perform} />
               ) : view === "bank-rec" ? (
+                <AutoRec key={company?.id} company={company!} data={data} canWrite={can("BANKING", "canWrite")} canManage={can("BANKING", "canApprove")} onChanged={() => load(true)} onOpen={(k, id) => setDetail({ ...((data[k] || []).find((x: Row) => x.id === id) || { id }), __kind: k })} />
+              ) : view === "bank-tick" ? (
                 <BankRec data={data} company={company!} perform={perform} />
               ) : view === "project-dashboard" ? (
                 <ProjectDashboard company={company!} refresh={loadedAt} isFinance={can("PROJECTS", "canApprove")} onOpenJob={(id) => setDetail({ ...((data.jobs || []).find((j: Row) => j.id === id) || { id }), __kind: "jobs" })} />
@@ -2104,8 +2116,7 @@ function App() {
                 <>
                   {can("REPORTS") && (can("ACCOUNTING") || can("FINANCE") || can("BANKING")) ? (
                     <>
-                      <Cockpit company={company!} data={data} allowed={allowed} />
-                      <ManagementDashboard company={company!} refresh={loadedAt} canReport />
+                      <ManagementDashboard company={company!} refresh={loadedAt} canReport head={(kpis, asOf) => <Cockpit company={company!} data={data} allowed={allowed} kpis={kpis} asOf={asOf} />} />
                     </>
                   ) : (
                     <div className="card">
@@ -2318,7 +2329,7 @@ function App() {
                       rows={rows}
                       name={title(view)}
                       company={company!}
-                      columns={columnsFor(view, resource, company!)}
+                      columns={columns}
                       onOpen={(r) => setDetail({ ...r, __kind: resource })}
                     />
                   )}
@@ -2330,6 +2341,7 @@ function App() {
         </div>
       </main>
     </div>
+    </LinkContext.Provider>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

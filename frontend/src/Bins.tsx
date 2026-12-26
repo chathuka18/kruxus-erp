@@ -1,4 +1,5 @@
 // 2.2: "Where is it?" — stock by bin and serial, with search by serial / lot.
+import { Sel } from "./Lookup";
 import React, { useEffect, useState } from "react";
 import { api, Row } from "./client";
 
@@ -21,9 +22,9 @@ export function BinStock({ company, data, onMove }: { company: Row; data: Record
       <div className="card">
         {noBins && <p className="muted">No bins set up</p>}
         <form className="editor-grid" onSubmit={(e) => { e.preventDefault(); load(); }}>
-          <label>Serial / lot contains<input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="e.g. DL5540-0006" aria-label="Serial or lot" /></label>
-          <label>Warehouse<select value={wh} onChange={(e) => setWh(e.target.value)}><option value="">All</option>{(data.warehouses || []).map((w) => <option key={w.id} value={w.id}>{w.code} – {w.name}</option>)}</select></label>
-          <label>Item<select value={item} onChange={(e) => setItem(e.target.value)}><option value="">All</option>{(data.items || []).filter((i) => i.itemType === "STOCK").map((i) => <option key={i.id} value={i.id}>{i.code} – {i.name}</option>)}</select></label>
+          <label>Serial / lot contains<input value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Serial or lot" /></label>
+          <label>Warehouse<Sel kind="warehouses" value={wh} onChange={(e) => setWh(e.target.value)}><option value="">All</option>{(data.warehouses || []).map((w) => <option key={w.id} value={w.id}>{w.code} – {w.name}</option>)}</Sel></label>
+          <label>Item<Sel kind="items" value={item} onChange={(e) => setItem(e.target.value)}><option value="">All</option>{(data.items || []).filter((i) => i.itemType === "STOCK").map((i) => <option key={i.id} value={i.id}>{i.code} – {i.name}</option>)}</Sel></label>
           <div><button className="btn">Find</button></div>
         </form>
       </div>

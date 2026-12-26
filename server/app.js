@@ -1,9 +1,15 @@
+import * as fiscal from "./fiscal.js";
+import * as audit from "./audit.js";
 import * as amap from "./accounts-map.js";
+import * as vat from "./vat.js";
+import * as bankAuto from "./bank-auto.js";
+import * as subledger from "./subledger.js";
 import * as bankRecon from './bank-recon.js';
 import {renderBankReport} from './bank-report.js';
 import * as bankReference from './bank-reference.js';
 import {universalSearch} from './search.js';
 import express from "express";
+import { gzip } from "node:zlib";
 import helmet from "helmet";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -12,7 +18,7 @@ import * as platform from "./platform.js";
 import * as cheques from "./cheques.js";
 import * as bins from "./bins.js";
 import * as adjustments from "./adjustments.js";
-import { hash, text, positive, num, date, version } from "./values.js";
+import { hash, text, positive, num, date, version, localDay } from "./values.js";
 import { seedCompany } from "./setup.js";
 import * as domain from "./domain.js";
 import * as ops from "./operations.js";
@@ -37,6 +43,17 @@ const app = express();
 app.disable("x-powered-by");
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "14mb" }));
+// long answers (ledgers, audit schedules, the workspace) travel compressed: hosts limit the size of one answer
+app.use((req, res, next) => {
+  const plain = res.json.bind(res);
+  res.json = (body) => {
+    const s = JSON.stringify(body);
+    if (!s || s.length < 60000 || !/\bgzip\b/.test(req.headers["accept-encoding"] || "")) return plain(body);
+    gzip(s, (e, zipped) => { if (e) return plain(body); res.set({ "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip", Vary: "Accept-Encoding" }); res.end(zipped); });
+    return res;
+  };
+  next();
+});
 const wrap = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 const secret = () => {
@@ -66,12 +83,16 @@ async function login(req, res, tenant) {
         .toLowerCase(),
       password = String(req.body.password || "");
     const user = await db.collection("users").findOne({ email });
+    // sign-ins, accepted or refused, are kept for the auditor; a failure to write one never stops a sign-in
+    const note = (ok, why = "") => db.collection("loginHistory").insertOne({ at: new Date().toISOString(), day: localDay(), email: email.slice(0, 120), userId: user?.id || null, ok, why, ip: String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim().slice(0, 60) }).catch(() => {});
     if (
       !user ||
       user.isActive === false ||
       (user.lockedUntil && new Date(user.lockedUntil) > new Date())
-    )
+    ) {
+      await note(false, !user ? "UNKNOWN_EMAIL" : user.isActive === false ? "INACTIVE_USER" : "LOCKED");
       fail("Invalid email or password", 401);
+    }
     if (!(await bcrypt.compare(password, user.passwordHash))) {
       const updated = await db
         .collection("users")
@@ -90,14 +111,16 @@ async function login(req, res, tenant) {
             },
           },
         );
+      await note(false, "WRONG_PASSWORD");
       fail("Invalid email or password", 401);
     }
     await db
       .collection("users")
       .updateOne(
         { id: user.id },
-        { $set: { failedLogins: 0, lockedUntil: null } },
+        { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date().toISOString() } },
       );
+    await note(true);
     const accessToken = jwt.sign(
       { sub: String(user.id), v: user.tokenVersion, t: tenant.code },
       secret(),
@@ -127,7 +150,33 @@ function publicUser(u) {
   };
 }
 app.get("/api/automation-cron", wrap(async (req, res) => { if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) fail("Scheduler authorization required", 401); res.json(await runDueAutomations()); }));
-app.get('/api/bank-cron',wrap(async(req,res)=>{if(!process.env.CRON_SECRET||req.headers.authorization!==`Bearer ${process.env.CRON_SECRET}`)fail('Scheduler authorization required',401);const {db}=await connect();const results=[];for(const company of await db.collection('companies').find({}).toArray()){const admin=await db.collection('users').findOne({id:{$in:company.memberIds},role:'ADMIN',isActive:true});if(!admin)continue;results.push(await transaction(company.id,admin.id,async s=>{s.authUser=admin;s.skipAutoMatch=true;return {companyId:company.id,summary:await bankRecon.nightly(s)};}));}if(process.env.RESEND_API_KEY&&process.env.BANK_RECON_EMAIL_TO&&process.env.BANK_RECON_EMAIL_FROM){const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({from:process.env.BANK_RECON_EMAIL_FROM,to:process.env.BANK_RECON_EMAIL_TO.split(','),subject:'KRUXUS bank reconciliation exceptions',text:JSON.stringify(results,null,2)})});if(!response.ok)fail('Nightly matching completed but email delivery failed; review notification outbox',502);}res.json({results,emailConfigured:!!process.env.RESEND_API_KEY});}));
+app.get('/api/bank-cron',wrap(async(req,res)=>{if(!process.env.CRON_SECRET||req.headers.authorization!==`Bearer ${process.env.CRON_SECRET}`)fail('Scheduler authorization required',401);const results=await platform.forEveryCompany(async(db,company)=>{const admin=await db.collection('users').findOne({role:'ADMIN',isActive:true});if(!admin||!await db.collection('bankAccounts').findOne({companyId:company.id}))return {skipped:true};return transaction(company.id,admin.id,async s=>{s.authUser=admin;s.isAdmin=true;s.fast();return {summary:await bankAuto.runAll(s)};});});if(process.env.RESEND_API_KEY&&process.env.BANK_RECON_EMAIL_TO&&process.env.BANK_RECON_EMAIL_FROM){const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({from:process.env.BANK_RECON_EMAIL_FROM,to:process.env.BANK_RECON_EMAIL_TO.split(','),subject:'KRUXUS bank reconciliation exceptions',text:JSON.stringify(results,null,2)})});if(!response.ok)fail('Nightly matching completed but email delivery failed; review notification outbox',502);}res.json({results,emailConfigured:!!process.env.RESEND_API_KEY});}));
+// Statements sent by a bank link, a mailbox script or a scheduled job. The key belongs to one bank account and can do nothing else.
+const feedTries = new Map();
+app.post("/api/bank-feed/:tenant/:companyId/:bankId", express.raw({ type: () => true, limit: "4mb" }), wrap(async (req, res) => {
+  const who = `${req.params.tenant}:${req.params.bankId}`, t = feedTries.get(who) || { n: 0, at: Date.now() };
+  if (Date.now() - t.at > 6e5) { t.n = 0; t.at = Date.now(); }
+  if (t.n >= 20) fail("Too many attempts. Try again in ten minutes", 429);
+  const tenant = await platform.findTenant(String(req.params.tenant)), companyId = positive(req.params.companyId), bankId = positive(req.params.bankId);
+  const result = await inTenant(tenant, async () => {
+    const { db } = await connect();
+    let who2; try { who2 = await bankAuto.feedUser(db, companyId, bankId, req.headers["x-feed-key"]); } catch (e) { t.n++; feedTries.set(who, t); throw e; }
+    const body = Buffer.isBuffer(req.body) ? req.body : null, fileBase64 = body ? body.toString("base64") : String(req.body?.fileBase64 || "");
+    return transaction(companyId, who2.user.id, async (s) => {
+      s.authUser = { ...who2.user, permissions: await platform.effectivePermissions(db, who2.user) }; s.isAdmin = who2.user.role === "ADMIN"; s.fast();
+      if (!s.isAdmin && !permitted(s.authUser, companyId, "BANKING", "WRITE")) fail("The person who set up this address no longer has banking rights", 403);
+      const r = await bankAuto.importStatement(s, { bankAccountId: bankId, fileBase64, fileName: String(req.headers["x-file-name"] || req.body?.fileName || `statement-${localDay()}`).slice(0, 120) });
+      if (r.needsColumns) fail("The columns of this file were not recognised. Load it once on the Bank reconciliation screen");
+      const text = `${r.imported} new line(s), ${r.matched} matched, ${r.posted} posted, ${r.toConfirm} to confirm`;
+      await s.set("bankFeeds", who2.feed.id, { lastAt: new Date().toISOString(), lastResult: text });
+      if (r.toConfirm) await platform.notifyArea(s, "BANKING", "canWrite", `${r.bank}: ${r.toConfirm} statement line(s) to confirm`, text, "#bank-rec", true);
+      await bankToApprove(s);
+      return { imported: r.imported, duplicates: r.duplicates, matched: r.matched, posted: r.posted, toConfirm: r.toConfirm };
+    });
+  });
+  res.json(result);
+}));
+async function bankToApprove(s) { if (s.bankToApprove) await platform.notifyArea(s, "BANKING", "canApprove", `Bank reconciliation to approve: ${s.bankToApprove.bank}`, `Statement to ${s.bankToApprove.to}`, "#bank-rec"); }
 app.use(
   "/api",
   wrap(async (req, res, next) => {
@@ -230,8 +279,7 @@ async function mutate(req, res, work) {
     }
     s.authUser=req.user; s.bankReferenceInput=req.body; s.isAdmin=req.user.role==="ADMIN"; s.projectApprover=permitted(req.user,companyId,"PROJECTS","APPROVE");
     const result = await work(s);
-    if(s.createdJournalIds?.length&&!s.skipAutoMatch)for(const id of s.affectedBankIds||[])await bankRecon.MatchingEngine.run(s,id);
-    await s.audit(`${req.method} ${req.path}`, Number(result?.id || 0));
+    await s.audit(`${req.method} ${req.path}`, Number(result?.id || 0), s.auditNote || {});
     await s.add("requests", { key, fingerprint, result });
     return result;
   });
@@ -264,6 +312,8 @@ app.get(
   "/api/v1/companies",
   wrap(async (req, res) => {
     const { db } = await connect();
+    // a system administrator opens every company, including those created by others
+    if (req.user.role === "ADMIN") await db.collection("companies").updateMany({ memberIds: { $ne: req.user.id } }, { $addToSet: { memberIds: req.user.id } });
     res.json(
       (
         await db
@@ -281,7 +331,10 @@ app.get(
         schemaVersion: c.schemaVersion || 15,
         setupMode: c.setupMode || "STANDARD",
         branding: c.branding || null,
-        myRoleCount: req.user.role === "ADMIN" ? 99 : ((req.user.companyRoles || []).find((x) => x.companyId === c.id)?.roleIds || []).length + (req.user.permissions || []).filter((p) => p.companyId === c.id).length,
+        fiscalYearStart: fiscal.firstMonth(c),
+        fiscalYearName: c.fiscalYearName === "END" ? "END" : "START",
+        fiscalYearChosen: !!c.fiscalYearStart,
+        myRoleCount: req.user.role === "ADMIN" ? 99 : (platform.activeRoles(req.user).find((x) => x.companyId === c.id)?.roleIds || []).length + (req.user.permissions || []).filter((p) => p.companyId === c.id).length,
       })),
     );
   }),
@@ -315,11 +368,16 @@ app.post(
         setupMode,
       );
       const ns = new Store(s.db, s.session, counter.value, req.user.id);
+      if (req.body.fiscalYearStart) await s.collection("companies").updateOne({ id: counter.value }, { $set: fiscal.checkSettings(req.body) }, { session: s.session });
       if (setupMode === "STANDARD") {
         await platform.seedRoles(ns);
         await cheques.seedLayout(ns);
       }
       await erp.upgrade(ns);
+      const admins = (await s.db.collection("users").find({ role: "ADMIN" }, { session: s.session }).toArray()).map((u) => u.id);
+      await s.collection("companies").updateOne({ id: counter.value }, { $addToSet: { memberIds: { $each: admins } } }, { session: s.session });
+      for (const g of req.body.people || [])
+        await platform.setUserAccess(s, (id) => (id === counter.value ? ns : storeOf(s)(id)), req.user, g.userId, [{ companyId: counter.value, roleIds: g.roleIds, roleCodes: g.roleCodes }], { onlyListed: true });
       return { id: counter.value, name, baseCurrency: currency, setupMode };
     }),
   ),
@@ -348,7 +406,7 @@ app.patch(
           { $set: patch },
           { session: s.session },
         );
-      await s.audit("COMPANY_UPDATED", s.companyId);
+      await s.audit("COMPANY_UPDATED", s.companyId, { changes: await audit.changes(s, { name: c.name, address: c.address, phone: c.phone, taxNumber: c.taxNumber }, patch) });
       return {
         id: s.companyId,
         ...patch,
@@ -391,14 +449,14 @@ app.get(
   wrap(async (req, res) => {
     const s = await readStore(req);
     permission(req, s.companyId, "CONTROLS");
-    const c = await s.db.collection("companies").findOne({ id: s.companyId });
+    const cs = await s.db.collection("companies").find({}).toArray();
     res.json(
       (
         await s.db
           .collection("users")
           .find({})
           .toArray()
-      ).map((u) => ({ ...publicUser(u), accessToThisCompany: u.role === "ADMIN" || (c.memberIds || []).includes(u.id) })),
+      ).map((u) => ({ ...publicUser(u), companies: cs.filter((c) => u.role === "ADMIN" || (c.memberIds || []).includes(u.id)).map((c) => ({ companyId: c.id, name: c.name })) })),
     );
   }),
 );
@@ -433,33 +491,20 @@ app.post(
         tokenVersion: 1,
         permissions,
       };
-      // 2.3.1: access is given per company with that company's roles:
-      // b.access = [{ companyId, roleIds }] (any companies you administer).
-      // b.roleIds alone still means the open company. No roles = no access.
-      const wanted = Array.isArray(b.access) ? b.access : [{ companyId: s.companyId, roleIds: b.roleIds || [] }];
-      const grants = [];
-      for (const g of wanted) {
-        const cid = Number(g.companyId);
-        const ids = [...new Set((g.roleIds || []).map(Number).filter(Boolean))];
-        if (!cid || !ids.length) continue;
-        if (!(await s.db.collection("companies").findOne({ id: cid }, { session: s.session }))) fail(`Company ${cid} not found`, 404);
-        companyAdmin(req, cid);
-        const cs = new Store(s.db, s.session, cid, req.user.id);
-        for (const id of ids) await domain.active(cs, "roles", id);
-        grants.push({ companyId: cid, roleIds: ids });
-      }
-      user.companyRoles = grants;
+      // Access is given company by company: b.access = [{ companyId, roleIds, roleCodes }].
+      user.companyRoles = [];
       await s.collection("users").insertOne(user, { session: s.session });
-      const memberOf = new Set(grants.map((g) => g.companyId));
-      if (b.role === "ADMIN" || permissions.length) memberOf.add(s.companyId);
-      for (const cid of memberOf)
-        await s.collection("companies").updateOne({ id: cid }, { $addToSet: { memberIds: user.id } }, { session: s.session });
-      const companyNames = (await s.db.collection("companies").find({ id: { $in: [...memberOf] } }, { session: s.session }).toArray()).map((c) => c.name);
-      await s.audit("USER_CREATED", user.id, { grants });
-      return { ...publicUser(user), accessToThisCompany: memberOf.has(s.companyId), companies: companyNames };
+      if (b.role === "ADMIN") await s.collection("companies").updateMany({}, { $addToSet: { memberIds: user.id } }, { session: s.session });
+      else if (permissions.length) await s.collection("companies").updateOne({ id: s.companyId }, { $addToSet: { memberIds: user.id } }, { session: s.session });
+      const access = Array.isArray(b.access) ? b.access : b.roleIds?.length ? [{ companyId: s.companyId, roleIds: b.roleIds }] : [];
+      if (access.length && b.role !== "ADMIN") user.companyRoles = (await platform.setUserAccess(s, storeOf(s), req.user, user.id, access, { onlyListed: true })).companyRoles;
+      await s.audit("USER_CREATED", user.id, { access: user.companyRoles });
+      const cs = await s.db.collection("companies").find({ memberIds: user.id }, { session: s.session }).toArray();
+      return { ...publicUser(user), companies: cs.map((c) => ({ companyId: c.id, name: c.name })) };
     }),
   ),
 );
+function storeOf(s) { return (companyId) => (companyId === s.companyId ? s : new Store(s.db, s.session, companyId, s.userId)); }
 const PROJECT_SAVE = { jobs: projects.job, jobBudgets: projects.budget, ious: projects.iou, timesheets: projects.timesheet, jobIssues: (s, b, old) => (old ? fail("Material issues are posted; issue a return instead", 409) : projects.materialIssue(s, b)), jobAllocations: (s, b, old) => (old ? fail("Allocations are posted; reverse instead", 409) : projects.allocation(s, b)) };
 const STRUCT_SAVE = {
   roles: (s, b, old) => platform.saveRole(s, b, old),
@@ -486,6 +531,7 @@ const STRUCT_ACTION = {
     : fail("Unknown asset action", 404),
   cashTransactions: (s, id, action, b) => (action === "release" ? structure.releaseCashTransaction(s, id) : action === "void" ? structure.voidCashTransaction(s, id, b) : fail("Unknown action", 404)),
 };
+STRUCT_ACTION.faDepreciationRuns = (s, id, action, b) => (action === "reverse" ? structure.reverseRun(s, id, b) : fail("Unknown action", 404));
 const PROJECT_ACTION = { jobs: projects.jobAction, jobBudgets: projects.budgetAction, ious: projects.iouAction, timesheets: projects.timesheetAction, jobAllocations: projects.allocationAction };
 function validatePermissions(rows, c) {
   const modules = [
@@ -522,10 +568,6 @@ app.patch(
     mutate(req, res, async (s) => {
       if (req.user.role !== "ADMIN") fail("Administrator required", 403);
       const id = positive(req.params.id);
-      const c = await s
-        .collection("companies")
-        .findOne({ id: s.companyId }, { session: s.session });
-      if (!c.memberIds.includes(id)) fail("User not in this company", 404);
       if (
         id === req.user.id &&
         (req.body.isActive === false || req.body.role === "STAFF")
@@ -534,6 +576,7 @@ app.patch(
       const old = await s
         .collection("users")
         .findOne({ id }, { session: s.session });
+      if (!old) fail("User not found", 404);
       const patch = {
         fullName: text(req.body.fullName || old.fullName, "Full name"),
       };
@@ -552,19 +595,28 @@ app.patch(
           fail("Password needs at least 12 characters");
         patch.passwordHash = await bcrypt.hash(req.body.password, 12);
       }
-      await s
-        .collection("users")
-        .updateOne(
-          { id },
-          { $set: patch, $inc: { tokenVersion: 1 } },
-          { session: s.session },
-        );
-      await s.audit("USER_UPDATED", id);
-      return publicUser({ ...old, ...patch });
+      if (req.body.email && String(req.body.email).toLowerCase() !== old.email) {
+        patch.email = text(req.body.email, "Email").toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(patch.email)) fail("Invalid email");
+        if (await s.collection("users").findOne({ email: patch.email }, { session: s.session })) fail("Another user has this email", 409);
+      }
+      // signed-in sessions end only when sign-in details, type or status change
+      const signOut = patch.passwordHash || patch.email || (patch.role && patch.role !== old.role) || (patch.isActive !== undefined && patch.isActive !== (old.isActive !== false));
+      await s.collection("users").updateOne({ id }, { $set: patch, ...(signOut ? { $inc: { tokenVersion: 1 } } : {}) }, { session: s.session });
+      if (patch.role === "ADMIN" && old.role !== "ADMIN") await s.collection("companies").updateMany({}, { $addToSet: { memberIds: id } }, { session: s.session });
+      if (patch.role === "STAFF" && old.role === "ADMIN" && !Array.isArray(req.body.access)) {
+        // no longer an administrator: keep only companies where the person has roles or rights
+        const held = new Set([...(old.companyRoles || []).filter((x) => x.roleIds?.length), ...(patch.permissions || old.permissions || [])].map((x) => x.companyId));
+        await s.collection("companies").updateMany({ id: { $nin: [...held] } }, { $pull: { memberIds: id } }, { session: s.session });
+      }
+      let companyRoles = old.companyRoles || [];
+      if (Array.isArray(req.body.access) && (patch.role || old.role) !== "ADMIN") ({ companyRoles } = await platform.setUserAccess(s, storeOf(s), req.user, id, req.body.access));
+      await s.audit("USER_UPDATED", id, { changes: [...await audit.changes(s, { fullName: old.fullName, email: old.email, role: old.role, active: old.isActive !== false }, { fullName: patch.fullName, email: patch.email || old.email, role: patch.role || old.role, active: patch.isActive ?? (old.isActive !== false) }), ...(patch.passwordHash ? [{ field: "Password", from: "", to: "Changed" }] : [])] });
+      return publicUser({ ...old, ...patch, companyRoles });
     }),
   ),
 );
-function gridModules(screen){const module=domain.TYPES[screen]?.module;if(module==='TRADE')return ['SALES','PURCHASES'];if(module)return [module];return ({companies:['CONTROLS'],users:['CONTROLS'],reports:['REPORTS'],'report-catalog':['REPORTS'],dashboard:['REPORTS'],journal:['ACCOUNTING'],bank:['BANKING'],adjustment:['INVENTORY'],transfer:['INVENTORY'],search:['CONTROLS'],'value-adjustment':['INVENTORY'],'foreign-settlement':['SALES','PURCHASES'],'bank-import':['BANKING'],'bank-auto-match':['BANKING'],'bank-recon':['BANKING'],'master-import':['CONTROLS'],'ar-invoices':['SALES'],'ar-cash-sales':['SALES'],'ar-receipts':['SALES'],'ar-credits':['SALES'],'ar-prepayments':['SALES'],'ar-apply':['SALES'],'ap-bills':['PURCHASES'],'ap-payments':['PURCHASES'],'ap-debits':['PURCHASES'],'ap-prepayments':['PURCHASES'],'ap-apply':['PURCHASES'],'purchase-orders':['PURCHASES'],'sales-orders':['SALES'],grn:['PURCHASES'],'bill-from-grn':['PURCHASES'],'erp-reports':['REPORTS'],statements:['REPORTS'],'stock-dashboard':['INVENTORY'],'month-end':['REPORTS'],'project-dashboard':['PROJECTS'],'job-pl':['PROJECTS'],'project-reports':['PROJECTS'],'access-guide':['CONTROLS'],'fa-reports':['ASSETS'],'fa-depreciation':['ASSETS'],'fa-convert':['ASSETS'],'ar-ageing':['SALES'],'ap-ageing':['PURCHASES'],'ar-balance-gl':['SALES'],'ap-balance-gl':['PURCHASES'],'ar-write-off':['SALES'],'run-recognition':['FINANCE'],'data-import':['CONTROLS']})[screen]||[];}
+function gridModules(screen){const module=domain.TYPES[screen]?.module;if(module==='TRADE')return ['SALES','PURCHASES'];if(module)return [module];return ({companies:['CONTROLS'],users:['CONTROLS'],reports:['REPORTS'],'report-catalog':['REPORTS'],dashboard:['REPORTS'],journal:['ACCOUNTING'],bank:['BANKING'],adjustment:['INVENTORY'],transfer:['INVENTORY'],search:['CONTROLS'],'value-adjustment':['INVENTORY'],'foreign-settlement':['SALES','PURCHASES'],'bank-import':['BANKING'],'bank-auto-match':['BANKING'],'bank-recon':['BANKING'],'master-import':['CONTROLS'],'ar-invoices':['SALES'],'ar-cash-sales':['SALES'],'ar-receipts':['SALES'],'ar-credits':['SALES'],'ar-prepayments':['SALES'],'ar-apply':['SALES'],'ap-bills':['PURCHASES'],'ap-payments':['PURCHASES'],'ap-debits':['PURCHASES'],'ap-prepayments':['PURCHASES'],'ap-apply':['PURCHASES'],'purchase-orders':['PURCHASES'],'sales-orders':['SALES'],grn:['PURCHASES'],'bill-from-grn':['PURCHASES'],'erp-reports':['REPORTS'],statements:['REPORTS'],'stock-dashboard':['INVENTORY'],'month-end':['REPORTS'],'project-dashboard':['PROJECTS'],'job-pl':['PROJECTS'],'project-reports':['PROJECTS'],'access-guide':['CONTROLS'],'fa-reports':['ASSETS'],'fa-depreciation':['ASSETS'],'fa-convert':['ASSETS'],'ar-ageing':['SALES'],'ap-ageing':['PURCHASES'],'ar-balance-gl':['SALES'],'ap-balance-gl':['PURCHASES'],'ar-write-off':['SALES'],'vat-returns':['FINANCE'],'cheque-register':['BANKING'],'bank-rec':['BANKING'],'bank-tick':['BANKING'],'ar-statement':['SALES'],'ap-statement':['PURCHASES'],'run-recognition':['FINANCE'],'data-import':['CONTROLS']})[screen]||[];}
 function gridAccess(req,c,screen,all=false){const modules=gridModules(screen);return modules.length>0&&(all?modules.every(m=>permitted(req.user,c,m,'READ')):modules.some(m=>permitted(req.user,c,m,'READ')));}
 app.get('/api/v1/grid-views',wrap(async(req,res)=>{const s=await readStore(req),{screen,gridKey}=gridViews.scope(req.query);if(!gridAccess(req,s.companyId,screen))fail('Screen access denied',403);const views=(await s.all('gridViews',{screen,gridKey})).filter(v=>!v.deleted&&(v.ownerId===req.user.id||v.shared&&gridAccess(req,s.companyId,screen,true)));const p=(await s.all('gridPreferences',{screen,gridKey,ownerId:req.user.id}))[0];res.json({views,userId:req.user.id,canShare:req.user.role==='ADMIN',defaultViewId:views.some(v=>v.id===p?.defaultViewId)?p.defaultViewId:null});}));
 app.post('/api/v1/grid-views',wrap(async(req,res)=>mutate(req,res,async s=>{const {screen}=gridViews.scope(req.body);if(!gridAccess(req,s.companyId,screen))fail('Screen access denied',403);return gridViews.saveView(s,req.body,req.user,req.user.role==='ADMIN');})));
@@ -695,6 +747,7 @@ app.patch(
       if (!domain.TYPES[kind]) fail("Unknown record type", 404);
       const old = await s.get(kind, req.params.id);
       permission(req, s.companyId, resourceModule(kind, old), "WRITE");
+      const saved = await (async () => {
       if (PROJECT_SAVE[kind]) return PROJECT_SAVE[kind](s, b, old);
       if (STRUCT_SAVE[kind]) return STRUCT_SAVE[kind](s, b, old);
       if (domain.TYPES[kind].fields) return domain.master(s, kind, b, old);
@@ -714,6 +767,9 @@ app.patch(
       if (kind === "boms") return erp.bom(s, b, old);
       if (kind === "productionBatches") return erp.batch(s, b, old);
       fail("This record requires its controlled workflow", 409);
+      })();
+      s.auditNote = { table: kind, changes: await audit.changes(s, old, saved) };
+      return saved;
     }),
   ),
 );
@@ -733,7 +789,8 @@ app.post(
         req,
         s.companyId,
         resourceModule(kind, record),
-        kind === "approvals" ? "APPROVE" : "WRITE",
+        // 2.5: approving a stock count needs the approve right only; the counter has the write right.
+        kind === "approvals" || kind === "stockCounts" ? "APPROVE" : "WRITE",
       );
       if (PROJECT_ACTION[kind]) return PROJECT_ACTION[kind](s, id, action, b);
       if (STRUCT_ACTION[kind]) return STRUCT_ACTION[kind](s, id, action, b);
@@ -758,6 +815,7 @@ app.post(
       if (kind === "expenses" && action === "reverse")
         return enterprise.reverseBank(s, id, b);
       if (kind === "credits") return enterprise.creditAction(s, id, action, b);
+      if (kind === "applications" && action === "reverse") return enterprise.reverseApplication(s, id, b);
       if (kind === "advances")
         return enterprise.advanceAction(s, id, action, b);
       if (kind === "stockCounts") {
@@ -786,7 +844,7 @@ app.post(
         if (action === "approve") permission(req, s.companyId, "SALES", "APPROVE");
         return erp.priceListAction(s, id, action, b);
       }
-      if (kind === "productionBatches") return erp.batchAction(s, id, action, b);
+      if (kind === "productionBatches") { if (action === "reopen" || (action === "cancel" && record.status !== "DRAFT")) permission(req, s.companyId, "INVENTORY", "APPROVE"); return erp.batchAction(s, id, action, b); }
       if (kind === "documents") {
         if (action === "post") {
           if (b.overrideCreditLimit) {
@@ -832,33 +890,12 @@ app.post(
       if (kind === "rfqs") return ops.rfqAction(s, id, action, b);
       if (kind === "assets") return domain.assetAction(s, id, action, b);
       if (kind === "periods") {
-        if (action === "close") {
-          const pending = (await s.all("documents", { status: "DRAFT" })).some(
-            (d) => d.date >= record.startDate && d.date <= record.endDate,
-          );
-          const unposted = (await s.all("expenses", { status: "DRAFT" })).some(
-            (d) => d.date >= record.startDate && d.date <= record.endDate,
-          );
-          if (pending || unposted)
-            fail("Post or void draft documents in this period first");
-          await s.audit("PERIOD_CLOSED", id);
-          return s.set(kind, id, { status: "CLOSED" });
-        }
-        if (action === "reopen") {
-          if (req.user.role !== "ADMIN") fail("Administrator required", 403);
-          text(b.reason, "Reason");
-          if (
-            (await s.all("yearCloses")).some(
-              (c) => c.from <= record.endDate && c.to >= record.startDate,
-            )
-          )
-            fail(
-              "A completed fiscal year cannot be reopened through period maintenance",
-              409,
-            );
-          await s.audit("PERIOD_REOPENED", id);
-          return s.set(kind, id, { status: "OPEN", reopenReason: b.reason });
-        }
+        permission(req, s.companyId, "ACCOUNTING", "APPROVE");
+        return fiscal.setStatus(s, id, action, b, { admin: req.user.role === "ADMIN" });
+      }
+      if (kind === "yearCloses" && action === "reopen") {
+        if (req.user.role !== "ADMIN") fail("Administrator required", 403);
+        return fiscal.reopenYear(s, id, b);
       }
       if (kind === "bankLines" && action === "candidates")
         return enterprise.bankCandidates(s, id);
@@ -968,20 +1005,7 @@ app.post(
       }
       if (action === "transfer") return domain.transferStock(s, b);
       if (action === "sscl-accrual") {
-        const m = String(b.month || "");
-        if (!/^\d{4}-\d{2}$/.test(m)) fail("Enter the month as YYYY-MM");
-        if ((await s.all("ssclAccruals", { month: m })).some((x) => x.status === "POSTED")) fail(`SSCL for ${m} is already accrued`, 409);
-        const bp = b.rateBasisPoints == null ? 250 : Number(b.rateBasisPoints);
-        if (!Number.isInteger(bp) || bp < 0 || bp > 2000) fail("Enter the SSCL rate in basis points (2.5% = 250)");
-        const end = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
-        const row = ((await analytics.erpDataset(s, "vatSummary", { from: `${m}-01`, to: end, ssclRateBasisPoints: bp })) || []).find((r) => r.month === m);
-        const amount = row?.ssclMinor || 0;
-        if (amount <= 0) fail(`No turnover in ${m}; nothing to accrue`);
-        const exp = await amap.find(s, "6720"), pay = await amap.find(s, "2360");
-        if (!exp || !pay) fail("Map the SSCL levy expense and SSCL payable accounts under General ledger › Account mapping");
-        const j = await domain.journal(s, b.date || end, `SSCL ${m}: ${bp / 100}% of turnover ${(row.turnoverMinor / 100).toFixed(2)}`, [{ accountId: Number(b.expenseAccountId || exp.id), debitMinor: amount }, { accountId: Number(b.payableAccountId || pay.id), creditMinor: amount }], "SSCL_ACCRUAL", null);
-        await s.audit("SSCL_ACCRUED", j.id, { month: m, amount });
-        return s.add("ssclAccruals", { month: m, rateBasisPoints: bp, turnoverMinor: row.turnoverMinor, amountMinor: amount, journalId: j.id, date: b.date || end, status: "POSTED" });
+        return vat.accrueSscl(s, b);
       }
       if (action === "bin-move") { permission(req, s.companyId, "INVENTORY", "WRITE"); return bins.binMove(s, b); }
       if (action === "journal") return domain.journalDraft(s, b);
@@ -1037,10 +1061,11 @@ app.get(
   }),
 );
 app.get('/api/v1/bank/workspace',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');res.json(await bankRecon.workspace(s,positive(req.query.bankAccountId),String(req.query.from),String(req.query.to)));}));
+app.get('/api/v1/bank/board',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');s.authUser=req.user;s.isAdmin=req.user.role==='ADMIN';res.json(await bankAuto.board(s,positive(req.query.bankAccountId),req.query.to?date(String(req.query.to)):undefined));}));
 app.get('/api/v1/bank/candidates/:id',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');const l=await s.get('bankLines',req.params.id);res.json(await bankRecon.candidates(s,l,await s.get('bankAccounts',l.bankAccountId)));}));
 app.get('/api/v1/bank/report',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');const r=await bankRecon.reports(s,{...req.query,bankAccountId:positive(req.query.bankAccountId),reconciliationId:req.query.reconciliationId?positive(req.query.reconciliationId):undefined});for(const key of ['preparedBy','approvedBy'])if(r[key])r[key+'Name']=(await s.collection('users').findOne({id:r[key]}))?.fullName||String(r[key]);res.json(req.query.format?await renderBankReport(r,req.query.format):r);}));
 app.get('/api/v1/bank/imports/:id/file',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');const r=await s.get('bankStatementImports',req.params.id);res.json({fileName:r.fileName,fileBase64:r.originalBase64,mimeType:'application/octet-stream'});}));
-app.post('/api/v1/bank/:action',wrap(async(req,res)=>mutate(req,res,async s=>{const b=req.body,action=req.params.action;permission(req,s.companyId,'BANKING','WRITE');s.skipAutoMatch=true;switch(action){
+app.post('/api/v1/bank/:action',wrap(async(req,res)=>mutate(req,res,async s=>{const b=req.body,action=req.params.action;permission(req,s.companyId,'BANKING','WRITE');s.fast();switch(action){
 case 'preview':return bankRecon.previewImport(s,b);
 case 'confirm':return bankRecon.confirmImport(s,positive(b.importId),b);
 case 'undo-import':return bankRecon.undoImport(s,positive(b.importId),b);
@@ -1057,7 +1082,17 @@ case 'resolve-suspense':return bankRecon.resolveSuspense(s,positive(b.lineId),b)
 case 'exception':return bankRecon.exception(s,positive(b.lineId),b);
 case 'start':return bankRecon.startSession(s,b);
 case 'session':return bankRecon.sessionAction(s,positive(b.sessionId),b.action,b);
-case 'nightly':bankRecon.requireSupervisor(s);return bankRecon.nightly(s);
+case 'nightly':bankRecon.requireSupervisor(s);return bankAuto.runAll(s);
+case 'auto-import':return bankAuto.importStatement(s,b);
+case 'auto-run':return bankAuto.run(s,positive(b.bankAccountId));
+case 'auto-apply':{const r=await bankAuto.apply(s,positive(b.lineId),b);return {id:positive(b.lineId),type:b.type,matchId:r?.match?.id||r?.id||null};}
+case 'auto-confirm-all':return bankAuto.confirmAll(s,positive(b.bankAccountId));
+case 'auto-undo':return bankAuto.undo(s,positive(b.lineId),b);
+case 'auto-finish':{const r=await bankAuto.finish(s,b);await bankToApprove(s);return r;}
+case 'auto-settings':return bankAuto.saveSettings(s,b);
+case 'auto-rule':return bankAuto.ruleAction(s,b);
+case 'feed-create':return bankAuto.createFeed(s,positive(b.bankAccountId),req.tenant?.code||'main');
+case 'feed-stop':return bankAuto.stopFeed(s,positive(b.bankAccountId));
 default:fail('Unknown banking action',404);}})));
 app.get('/api/v1/bank/missing-references',wrap(async(req,res)=>{const s=await readStore(req);permission(req,s.companyId,'BANKING');res.json(await bankReference.missingReferences(s));}));
 app.post('/api/v1/bank/repair-reference',wrap(async(req,res)=>mutate(req,res,async s=>{permission(req,s.companyId,'BANKING','WRITE');return bankReference.repairReference(s,req.body);}))); 
@@ -1082,6 +1117,25 @@ app.get("/api/v1/gl/source-journals", wrap(async (req, res) => {
   if (!permitted(req.user, s.companyId, readModule(table, rec), "READ")) fail("Access denied", 403);
   const accounts = new Map((await s.all("accounts")).map((a) => [a.id, a]));
   res.json((await jmod.journalsOf(s, table, id)).map((j) => ({ ...j, lines: j.lines.map((l) => ({ ...l, accountCode: accounts.get(l.accountId)?.code, accountName: accounts.get(l.accountId)?.name })) })));
+}));
+// ---------------------------------------------------------------- 2.7 fiscal calendar and audit
+const closer = (req, s) => permission(req, s.companyId, "ACCOUNTING", "APPROVE");
+app.get("/api/v1/fiscal/calendar", wrap(async (req, res) => { const s = await readStore(req); if (!FINANCE_AREAS.some((m) => permitted(req.user, s.companyId, m, "READ"))) fail("The fiscal calendar needs accounting read rights", 403); res.json(await fiscal.calendar(s)); }));
+app.post("/api/v1/fiscal/settings", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return fiscal.saveSettings(s, req.body); })));
+app.post("/api/v1/fiscal/years", wrap(async (req, res) => mutate(req, res, async (s) => { closer(req, s); return fiscal.createYear(s, req.body); })));
+app.post("/api/v1/fiscal/periods", wrap(async (req, res) => mutate(req, res, async (s) => { closer(req, s); return fiscal.act(s, req.body, { admin: req.user.role === "ADMIN" }); })));
+app.post("/api/v1/fiscal/areas", wrap(async (req, res) => mutate(req, res, async (s) => { closer(req, s); return fiscal.setArea(s, req.body); })));
+const auditCan = (req, s) => (m) => !req.disabledModules?.has(m) && permitted(req.user, s.companyId, m, "READ");
+const auditor = (req, s) => { permission(req, s.companyId, "REPORTS"); if (!permitted(req.user, s.companyId, ["FINANCE", "CONTROLS"], "READ")) fail("The audit file needs finance read rights", 403); };
+app.get("/api/v1/audit/checks", wrap(async (req, res) => { const s = await readStore(req); auditor(req, s); res.json(await audit.checks(s, req.query, auditCan(req, s))); }));
+app.get("/api/v1/audit/schedule/:key", wrap(async (req, res) => { const s = await readStore(req); auditor(req, s); res.json(await audit.schedule(s, req.params.key, req.query, auditCan(req, s))); }));
+app.get("/api/v1/audit/sample", wrap(async (req, res) => { const s = await readStore(req); auditor(req, s); res.json(await audit.sample(s, req.query, auditCan(req, s))); }));
+app.get("/api/v1/audit/trail", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "CONTROLS"); res.json({ ...(await audit.trail(s, req.query)), types: audit.TYPES }); }));
+app.get("/api/v1/audit/record", wrap(async (req, res) => {
+  const s = await readStore(req), table = String(req.query.table || ""), id = positive(req.query.id);
+  if (!domain.TYPES[table] && table !== "expenses") fail("Unknown record type", 404);
+  if (!permitted(req.user, s.companyId, readModule(table, await s.get(table, id)), "READ")) fail("Access denied", 403);
+  res.json(await audit.recordTrail(s, table, id));
 }));
 app.get("/api/v1/hub/:segment", wrap(async (req, res) => { const s = await readStore(req); res.json(await hub.segment(s, req.params.segment, (m) => permitted(req.user, s.companyId, m, "READ"))); }));
 app.get("/api/v1/erp/ledger", wrap(async (req, res) => { const s = await readStore(req); reportPermission(req, s.companyId, "finance"); res.json(await statements.accountLedger(s, req.query)); }));
@@ -1121,7 +1175,7 @@ app.post("/api/v1/projects/access/:userId", wrap(async (req, res) => mutate(req,
   return { id: target.id, permissions: mine, template: req.body.template };
 })));
 app.post("/api/v1/erp/upgrade", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Administrator required", 403); const co = await s.collection("companies").findOne({ id: s.companyId }, { session: s.session }); if (co?.setupMode !== "CLEAN") { await platform.seedRoles(s); await cheques.seedLayout(s); } return erp.upgrade(s); })));
-app.post("/api/v1/erp/settings", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "CONTROLS", "WRITE"); return erp.saveSettings(s, req.body); })));
+app.post("/api/v1/erp/settings", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "CONTROLS", "WRITE"); const was = (await s.all("controlSettings"))[0], now = await erp.saveSettings(s, req.body); s.auditNote = { table: "controlSettings", changes: await audit.changes(s, was, now) }; return now; })));
 app.delete("/api/v1/data/:kind/:id", wrap(async (req, res) => mutate(req, res, async (s) => {
   const kind = req.params.kind;
   if (!domain.TYPES[kind] && !["expenses", "boms"].includes(kind)) fail("Unknown record type", 404);
@@ -1196,11 +1250,14 @@ const hostAdmin = (req) => { if (req.user.role !== "ADMIN" || req.tenant?.code !
 const companyAdmin = (req, c) => { if (req.user.role !== "ADMIN" && !permitted(req.user, c, "CONTROLS", "APPROVE")) fail("Company administrator rights are required", 403); };
 app.get("/api/v1/tenants", wrap(async (req, res) => { hostAdmin(req); res.json(await platform.listTenants()); }));
 app.post("/api/v1/tenants", wrap(async (req, res) => { hostAdmin(req); res.json(await platform.createTenant(req.body, req.user)); }));
+app.delete("/api/v1/tenants/:code", wrap(async (req, res) => { hostAdmin(req); res.json(await platform.removeTestTenant(String(req.params.code))); }));
 app.post("/api/v1/tenants/:code/status", wrap(async (req, res) => { hostAdmin(req); res.json(await platform.setTenantStatus(String(req.params.code), String(req.body.status))); }));
 app.get("/api/v1/access", wrap(async (req, res) => { const s = await readStore(req); companyAdmin(req, s.companyId); res.json({ users: await platform.accessMatrix(s), roles: await s.all("roles") }); }));
 app.post("/api/v1/access/seed-roles", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return { id: 0, added: (await platform.seedRoles(s)).length }; })));
 app.post("/api/v1/access/roles/:roleId/members", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return platform.setRoleMembers(s, req.params.roleId, req.body.userIds); })));
-app.post("/api/v1/access/users/:userId", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return platform.setAccess(s, req.params.userId, req.body); })));
+app.post("/api/v1/access/users/:userId", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return platform.setAccess(s, req.params.userId, req.body, req.user, storeOf(s)); })));
+app.get("/api/v1/users/directory", wrap(async (req, res) => { const s = await readStore(req); companyAdmin(req, s.companyId); res.json(await platform.directory(s.db, null, req.user)); }));
+app.post("/api/v1/users/:userId/access", wrap(async (req, res) => mutate(req, res, async (s) => { companyAdmin(req, s.companyId); return platform.setUserAccess(s, storeOf(s), req.user, req.params.userId, req.body.access); })));
 app.get("/api/v1/features", wrap(async (req, res) => { const s = await readStore(req); const lic = await platform.licence(); res.json({ features: await platform.features(s), licence: lic, catalog: platform.FEATURES.map(([key, label, description, module]) => ({ key, label, description, module, licensed: !lic.features || lic.features.includes(key) })) }); }));
 // 2.3: which areas a company uses is decided by the top (system) administrator only.
 app.post("/api/v1/features", wrap(async (req, res) => mutate(req, res, async (s) => { if (req.user.role !== "ADMIN") fail("Only the system administrator chooses the areas a company uses", 403); if (typeof req.body.enableProjects === "boolean" && req.body.enableProjects !== (await projects.enabled(s))) await projects.activate(s, req.body.enableProjects); return platform.setFeatures(s, req.body); })));
@@ -1208,24 +1265,32 @@ app.get("/api/v1/approvals/types", wrap(async (req, res) => res.json(Object.entr
 app.get("/api/v1/approvals/inbox", wrap(async (req, res) => { const s = await readStore(req); res.json(await platform.inbox(s, req.user.id)); }));
 app.get("/api/v1/approvals/for", wrap(async (req, res) => { const s = await readStore(req); const rows = (await s.all("approvals", { entityType: String(req.query.entityType || ""), entityId: Number(req.query.entityId) })); res.json(rows); }));
 app.post("/api/v1/approvals/delegations", wrap(async (req, res) => mutate(req, res, async (s) => platform.saveDelegation(s, req.body, req.user.role === "ADMIN" || permitted(req.user, s.companyId, "CONTROLS", "APPROVE")))));
-app.post("/api/v1/approvals/delegations/:id/end", wrap(async (req, res) => mutate(req, res, async (s) => { const r = await s.get("approvalDelegations", req.params.id); if (r.fromUserId !== req.user.id) companyAdmin(req, s.companyId); return s.set("approvalDelegations", r.id, { isActive: false, endDate: new Date().toISOString().slice(0, 10) }); })));
+app.post("/api/v1/approvals/delegations/:id/end", wrap(async (req, res) => mutate(req, res, async (s) => { const r = await s.get("approvalDelegations", req.params.id); if (r.fromUserId !== req.user.id) companyAdmin(req, s.companyId); return s.set("approvalDelegations", r.id, { isActive: false, endDate: localDay() }); })));
 app.get("/api/v1/approvals/delegations", wrap(async (req, res) => { const s = await readStore(req); res.json(await s.all("approvalDelegations")); }));
 app.get("/api/v1/notifications", wrap(async (req, res) => { const s = await readStore(req); res.json(await platform.myNotifications(s, req.user.id)); }));
 app.post("/api/v1/notifications/read", wrap(async (req, res) => mutate(req, res, async (s) => ({ id: 0, ...(await platform.markRead(s, req.user.id, req.body.ids)) }))));
-const automationHelpers = { depreciationPreview: structure.depreciationPreview, runDepreciation: structure.runDepreciation, runRecognition: (s, b) => structure.runRecognition(s, b, ops.recognize), recurringRun: ops.recurringRun, requisition: enterprise.requisition };
+const automationHelpers = { depreciationPreview: structure.depreciationPreview, runDepreciation: structure.runDepreciation, runRecognition: (s, b) => structure.runRecognition(s, b, ops.recognize), recurringRun: ops.recurringRun, requisition: enterprise.requisition, bankAuto, bankRecon, document: domain.document, monthEnd: erp.monthEnd, vatPreview: vat.preview, accrueSscl: vat.accrueSscl, controls: domain.controls, iouBalance: projects.iouBalance };
 app.post("/api/v1/automation/:id/run", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "CONTROLS", "WRITE"); const sch = await s.get("automationSchedules", req.params.id); res.json(await platform.runOne(s.companyId, sch, automationHelpers)); }));
+app.get("/api/v1/automation/board", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "CONTROLS"); res.json(await platform.automationBoard(s)); }));
+app.post("/api/v1/automation/start-usual", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "CONTROLS", "WRITE"); return platform.startUsual(s); })));
 app.get("/api/v1/automation/runs", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "CONTROLS"); res.json((await s.all("automationRuns")).slice(0, 200)); }));
 app.get("/api/v1/automation/catalog", wrap(async (req, res) => res.json(platform.AUTOMATIONS)));
 app.get("/api/v1/implementation/checklist", wrap(async (req, res) => { const s = await readStore(req); res.json(await platform.checklist(s)); }));
+// Works without any timer: opening a company runs what is due in it.
+app.post("/api/v1/automation/run-due", wrap(async (req, res) => { const s = await readStore(req); if (!(await platform.features(s)).enableAutomation) return res.json([]); res.json(await platform.runDueFor(s.db, s.companyId, automationHelpers)); }));
 export const runDueAutomations = () => platform.runDue(automationHelpers);
 app.post("/api/v1/tenants/:code/licence", wrap(async (req, res) => { hostAdmin(req); res.json(await platform.setLicence(String(req.params.code), req.body)); }));
 app.get("/api/v1/licence", wrap(async (req, res) => res.json({ tenant: req.tenant?.code || "main", ...(await platform.licence()) })));
 // Cheques: data to print, record a print (reprint needs a reason and approval rights), test print of a layout.
+app.get("/api/v1/cheques/register", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "BANKING"); res.json(await cheques.register(s, req.query)); }));
 app.get("/api/v1/cheques/data", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "BANKING"); res.json(await cheques.chequeData(s, String(req.query.sourceType), Number(req.query.id))); }));
 app.post("/api/v1/cheques/print", wrap(async (req, res) => mutate(req, res, async (s) => {
   permission(req, s.companyId, "BANKING", "WRITE");
   return cheques.recordPrint(s, req.body, { canApprove: req.user.role === "ADMIN" || permitted(req.user, s.companyId, "BANKING", "APPROVE"), gate: (st, rec) => (req.body.sourceType === "settlements" && !rec.chequeApproved ? platform.paymentApproved(st, rec) : null) });
 })));
+app.get("/api/v1/vat/preview", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "FINANCE"); res.json(await vat.preview(s, req.query)); }));
+app.post("/api/v1/vat/returns", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "FINANCE", "APPROVE"); return vat.file(s, req.body); })));
+app.post("/api/v1/vat/returns/:id/reopen", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "FINANCE", "APPROVE"); return vat.reopen(s, positive(req.params.id), req.body); })));
 app.get("/api/v1/account-mapping", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "ACCOUNTING"); res.json(await amap.list(s)); }));
 app.post("/api/v1/account-mapping", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "ACCOUNTING", "APPROVE"); return amap.save(s, req.body); })));
 app.get("/api/v1/bins/stock", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "INVENTORY"); res.json(await bins.binStock(s, req.query)); }));
@@ -1238,6 +1303,7 @@ app.post("/api/v1/fa/convert", wrap(async (req, res) => mutate(req, res, async (
 app.get("/api/v1/fa/report", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "ASSETS"); res.json(await structure.faReport(s, req.query)); }));
 app.get("/api/v1/ar/write-off-candidates", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, "SALES"); res.json(await structure.writeOffCandidates(s, req.query)); }));
 app.post("/api/v1/ar/write-off", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "SALES", "APPROVE"); return structure.writeOff(s, req.body); })));
+app.get("/api/v1/subledger/statement", wrap(async (req, res) => { const s = await readStore(req), ap = req.query.side === "AP"; permission(req, s.companyId, ap ? "PURCHASES" : "SALES"); res.json(await subledger.statementRows(s, ap ? "AP" : "AR", date(req.query.to), { from: date(req.query.from), partyId: positive(req.query.partyId) })); }));
 app.get("/api/v1/subledger/ageing", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, req.query.side === "AP" ? "PURCHASES" : "SALES"); res.json(await structure.ageing(s, req.query)); }));
 app.get("/api/v1/subledger/balance-by-gl", wrap(async (req, res) => { const s = await readStore(req); permission(req, s.companyId, req.query.side === "AP" ? "PURCHASES" : "SALES"); res.json(await structure.balanceByGl(s, req.query)); }));
 app.post("/api/v1/finance/run-recognition", wrap(async (req, res) => mutate(req, res, async (s) => { permission(req, s.companyId, "FINANCE", "WRITE"); return structure.runRecognition(s, req.body, ops.recognize); })));
@@ -1298,7 +1364,7 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ error: { message: "Invalid JSON request" } });
   const status = err.status || 500;
   if (status === 500)
-    console.error("KRUXUS request failed", err.name, err.code || "");
+    console.error("KRUXUS request failed", req.method, req.path, err.stack || err);
     if(process.env.NODE_ENV==="test"&&!(err instanceof Problem))console.error(err.stack);
   res.status(status).json({
     error: {

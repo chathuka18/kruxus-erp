@@ -61,8 +61,8 @@ try {
   await page.getByRole("button", { name: "Refresh" }).first().click(); await page.waitForTimeout(1200);
   await page.getByText("PAY0001").first().click(); await page.waitForTimeout(800);
   await page.screenshot({ path: out + "/chq-01-payments.png" });
-  page.on("dialog", async (d) => { d.type() === "confirm" ? d.accept() : d.accept(d.defaultValue() || "2026-12-10"); });
-  const [pop] = await Promise.all([page.waitForEvent("popup", { timeout: 15000 }), page.getByRole("button", { name: "Print cheque" }).first().click()]);
+  await page.getByRole("button", { name: "Print cheque" }).first().click();
+  const [pop] = await Promise.all([page.waitForEvent("popup", { timeout: 15000 }), page.getByRole("dialog").getByRole("button", { name: "Print" }).click()]);
   await pop.waitForLoadState();
   await pop.screenshot({ path: out + "/chq-02-cheque.png" });
   await go("chequeLayouts");

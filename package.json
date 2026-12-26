@@ -1,6 +1,6 @@
 {
   "name": "kruxus-mern",
-  "version": "2.4.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -20,6 +20,7 @@
     "test:model": "KRUXUS_MODEL_TEST=1 node --test --test-concurrency=1 test/*.test.js",
     "test:atlas": "node --env-file=.env scripts/test-atlas.js",
     "test:browser": "npm run build && node test/browser.mjs",
+    "verify:live": "node scripts/verify-live.js",
     "setup": "node scripts/setup-local.js",
     "test:browser:install": "playwright install chromium",
     "migrate": "node --env-file=.env scripts/migrate.js"

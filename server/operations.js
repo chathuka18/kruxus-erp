@@ -14,6 +14,7 @@ export async function recurring(s, b) {
     name: text(b.name, "Name"),
     date: b.date,
     nextDate: b.nextDate,
+    dayOfMonth: Number(b.nextDate.slice(8, 10)),
     lines: draft.lines,
     memo: draft.memo,
     runs: [],
@@ -28,8 +29,10 @@ export async function recurringRun(s, id, b) {
   if (r.runs.includes(month))
     fail("Recurring journal already run in this month", 409);
   const j = await d.journal(s, b.date, r.memo, r.lines, "RECURRING", r.id);
+  // keep the scheduled day (25th stays the 25th; the 31st becomes the last day of a shorter month)
   const [year, m] = month.split("-").map(Number),
-    nextDate = new Date(Date.UTC(year, m, 1)).toISOString().slice(0, 10);
+    day = r.dayOfMonth || Number(r.nextDate.slice(8, 10)),
+    nextDate = new Date(Date.UTC(year, m, Math.min(day, new Date(Date.UTC(year, m + 1, 0)).getUTCDate()))).toISOString().slice(0, 10);
   return s.set("recurring", id, {
     runs: [...r.runs, month],
     nextDate,

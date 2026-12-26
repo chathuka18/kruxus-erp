@@ -89,7 +89,7 @@ try {
   const go = async (hash) => { await page.evaluate((h) => (location.hash = h), hash); await page.waitForTimeout(500); };
 
   await go("dashboard");
-  await page.getByText("Month-to-date sales").waitFor();
+  await page.getByText("Revenue this month").waitFor();
   await shot("01-management-dashboard");
   steps.push("Management dashboard shows KPIs, trend and top lists");
 
@@ -207,7 +207,7 @@ try {
   await go("sequences");
   await page.getByText("AR invoice").waitFor();
   await shot("18-sequences");
-  await go("bank-rec");
+  await go("bank-tick");
   await page.getByText("Uncleared transactions").waitFor();
   await shot("19-bank-rec");
   await go("control-settings");
@@ -238,7 +238,7 @@ try {
   await go("features");
   await page.getByText("Core business").waitFor();
   await shot("21-modules");
-  steps.push("Admin activates Projects; access guide offers team templates");
+  steps.push("Administrator switches Projects on for the company");
   ws = await call("/workspace?companyId=1");
   const emp = await call("/data/resources", { code: "E-01", name: "Site engineer", resourceType: "EMPLOYEE", costRateMinor: 200000 });
   await go("jobs");

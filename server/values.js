@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
 import { fail } from "./db.js";
+// The business day and hour in the company's time zone, not the server's (Vercel runs in UTC).
+export const TIME_ZONE = process.env.KRUXUS_TIME_ZONE || "Asia/Colombo";
+export const localDay = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+// milliseconds to add to UTC to read the local clock
+export const zoneOffset = (d = new Date()) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(d).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(d.getTime() / 1000) * 1000;
+};
 export const num = (v, name = "Amount", min = 0) => {
   const n = Number(v);
   if (!Number.isSafeInteger(n) || n < min || Math.abs(n) > 9000000000000)
@@ -46,13 +54,7 @@ export const amount = (price, quantity4) =>
   num(round(BigInt(price) * BigInt(quantity4), 10000), "Line total");
 export const hash = (x) =>
   createHash("sha256").update(JSON.stringify(x)).digest("hex");
-export const today = () =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Colombo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+export const today = () => localDay();
 export function version(record, body) {
   if (Number(body.version) !== record.version)
     fail("This record changed. Reload before saving.", 409);

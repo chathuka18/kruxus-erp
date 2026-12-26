@@ -322,6 +322,14 @@ export async function parseStatement(bank, b) {
     } catch (e) {
       errors.push({ row: row.row, message: e.message });
     }
+  // 2.5: two genuine transactions can look identical (same day, amount and narrative).
+  // The second and later copies inside one file get their own identity; importing the same file again still finds nothing new.
+  const seen = new Map();
+  for (const l of lines) {
+    const n = (seen.get(l.line_hash) || 0) + 1;
+    seen.set(l.line_hash, n);
+    if (n > 1) l.fingerprint = l.line_hash = hash([l.line_hash, n]);
+  }
   if (opening != null && closing != null) {
     numBalance(opening);
     numBalance(closing);

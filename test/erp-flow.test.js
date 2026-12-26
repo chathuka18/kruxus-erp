@@ -49,7 +49,7 @@ const D = "2026-11-10";
 test("1.6 upgrade seeds accounts, sub-accounts, UOMs, currencies, stores and settings", async () => {
   await save("periods", { code: "FY2026", name: "FY2026", startDate: "2026-01-01", endDate: "2026-12-31" });
   const u = await call("/erp/upgrade", { companyId: 1 });
-  assert.equal(u.schemaVersion, 23);
+  assert.equal(u.schemaVersion, 25);
   for (const [code, name, storeType] of [["RM", "Materials", "RAW_MATERIAL"], ["FG", "Finished goods", "FINISHED_GOODS"]]) await save("warehouses", { code, name, storeType });
   await load();
   await call("/erp/settings", { companyId: 1, version: data.controlSettings[0].version, businessType: "MANUFACTURING", invoiceStockMode: "ON_GIN", billFromGrn: true, creditLimitMode: "BLOCK", poApprovalLimitMinor: 50000000, defaultCurrency: "LKR" });
@@ -58,7 +58,7 @@ test("1.6 upgrade seeds accounts, sub-accounts, UOMs, currencies, stores and set
   assert.ok(data.currencies.some((x) => x.code === "LKR"));
   assert.equal(data.accounts.find((a) => a.code === "1210").parentId, acc("1200"));
   assert.equal(data.controlSettings[0].invoiceStockMode, "ON_GIN");
-  assert.equal((await call("/companies"))[0].schemaVersion, 23);
+  assert.equal((await call("/companies"))[0].schemaVersion, 25);
   assert.equal(data.controlSettings[0].enableManufacturing, true);
 });
 

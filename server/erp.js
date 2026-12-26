@@ -1,6 +1,9 @@
 // KRUXUS 1.6 ERP workflows: company upgrade, control settings, master deletion,
 // price lists, AR/AP applications, bill-from-GRN, production batches, GIN dispatch
 // and the month-end close checklist. Every stock movement posts its own journal.
+import * as fiscal from "./fiscal.js";
+import { APPROVAL_TYPES } from "./platform.js";
+import * as amap from "./accounts-map.js";
 import { fail } from "./db.js";
 import { num, positive, text, date, scaled, round, today, version } from "./values.js";
 import * as d from "./domain.js";
@@ -8,7 +11,7 @@ import * as enterprise from "./enterprise.js";
 import { nextNumber, SERIES } from "./numbering.js";
 import * as jmod from "./journals.js";
 
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 25;
 // Business profiles switch whole areas on or off; every flag can be changed afterwards.
 export const BUSINESS = {
   GENERAL: { enableInventory: true, enableManufacturing: false, enablePos: false, enableService: false, enableDispatch: false, enableBatches: true },
@@ -39,6 +42,7 @@ const ACCOUNTS = [
   ["1590", "Fixed asset clearing (FA accrual)", "ASSET", "DEBIT", null, "NON_CURRENT_ASSET"],
   ["1520", "Prepaid expenses (deferred)", "ASSET", "DEBIT", null, "OTHER_CURRENT_ASSET"],
   ["1550", "Employee IOUs and advances", "ASSET", "DEBIT", null, "OTHER_CURRENT_ASSET"],
+  ["2110", "VAT payable (returns filed)", "LIABILITY", "CREDIT", null, "CURRENT_LIABILITY"],
   ["2350", "Withholding tax payable", "LIABILITY", "CREDIT", null, "CURRENT_LIABILITY"],
   ["2360", "SSCL payable", "LIABILITY", "CREDIT", null, "CURRENT_LIABILITY"],
   ["6720", "Social security contribution levy (SSCL)", "EXPENSE", "DEBIT", null, "ADMIN_EXPENSE"],
@@ -165,6 +169,41 @@ export async function upgrade(s) {
   // 2.4: every posted journal gets its module and a batch number from that module's sequence.
   const numbered = await jmod.backfill(s, nextNumber);
   if (numbered) changes.push(`${numbered} journals numbered by module`);
+  // 2.5: assets split before this release: record the depreciation that moved with the units.
+  const fa = await s.all("faTransactions");
+  for (const t of fa.filter((x) => x.type === "SPLIT_IN" && !fa.some((y) => y.type === "SPLIT_DEPRECIATION" && y.assetId === x.assetId))) {
+    const child = (await s.all("assets", { id: t.assetId }))[0];
+    if (!child) continue;
+    const own = fa.filter((y) => y.assetId === child.id && ["DEPRECIATION", "OPENING_DEPRECIATION", "DEPRECIATION_REVERSAL"].includes(y.type)).reduce((n, y) => n + y.amountMinor, 0);
+    const grand = fa.filter((y) => y.type === "SPLIT_OUT" && y.assetId === child.id).length;
+    const moved = grand ? 0 : (child.accumulatedMinor || 0) - own;
+    if (moved <= 0) continue;
+    await s.add("faTransactions", { assetId: t.fromAssetId, type: "SPLIT_DEPRECIATION", date: t.date, amountMinor: -moved, toAssetId: child.id });
+    await s.add("faTransactions", { assetId: child.id, type: "SPLIT_DEPRECIATION", date: t.date, amountMinor: moved, fromAssetId: t.fromAssetId });
+    changes.push(`Split asset ${child.code}`);
+  }
+  // 2.7: monthly periods take the number of the financial year (April 2026 = 01-2026); dates and status stay.
+  let named = 0;
+  for (const p of await s.all("periods")) {
+    const m = fiscal.slotOf(company, p.startDate);
+    if (m.startDate !== p.startDate || m.endDate !== p.endDate || p.fiscalYear) continue;
+    await s.set("periods", p.id, { code: m.code, name: m.name, periodNo: m.number, fiscalYear: m.fiscalYear });
+    named++;
+  }
+  if (named) changes.push(`${named} fiscal periods numbered`);
+  // 2.7: approval policies that listed user numbers become approval flows with named people.
+  const policies = (await s.all("approvalPolicies")).filter((p) => p.isActive !== false && !p.replacedBy);
+  for (const p of policies) {
+    const made = [];
+    for (const [type, t] of Object.entries(APPROVAL_TYPES).filter(([, t]) => t.legacy === p.entityType)) {
+      const code = `${p.code}-${type}`.slice(0, 40);
+      if ((await s.all("approvalMaps", { code })).length) continue;
+      made.push((await s.add("approvalMaps", { code, name: `${p.name}: ${t.label}`.slice(0, 120), documentType: type, steps: p.approverIds.map((id, i) => ({ name: `Step ${i + 1}`, mode: "ANY", approverIds: [id], roleId: null, minAmountMinor: null, maxAmountMinor: null, branchId: null, partyIds: [] })), skipRepeatedApprover: true, isActive: true, description: "" })).id);
+    }
+    await s.set("approvalPolicies", p.id, { isActive: false, replacedBy: made });
+    changes.push(`Approval policy ${p.code} is now an approval flow`);
+  }
+  if (policies.length) for (const c of await s.all("controlSettings")) if (c.enableApprovalMaps === false) await s.set("controlSettings", c.id, { enableApprovalMaps: true });
   await s.collection("companies").updateOne({ id: s.companyId }, { $set: { schemaVersion: SCHEMA_VERSION } }, { session: s.session });
   await s.audit("COMPANY_UPGRADED_1_6", s.companyId, { changes });
   return { upgraded: true, schemaVersion: SCHEMA_VERSION, changes };
@@ -244,6 +283,19 @@ export async function releaseOrderLines(s, doc) {
   const any = lines.some((l) => l.invoicedQuantity4 > 0);
   await s.set("orders", o.id, { lines, status: any ? "PARTIALLY_INVOICED" : "CONFIRMED", invoiceIds: (o.invoiceIds || []).filter((x) => x !== doc.id) });
 }
+// Where a master record is used: ["3 documents", "1 stocks", …]; empty when nothing points at it.
+export async function usage(s, kind, row) {
+  const found = [];
+  const collections = [...new Set([...Object.keys(d.TYPES), "expenses", "journals", "stockMoves", "boms", "sequences"])].filter((c) => c !== "audit");
+  for (const collection of collections) {
+    if (collection === kind && kind !== "accounts") continue;
+    const rows = await s.all(collection).catch(() => []);
+    const n = rows.filter((r) => !(collection === kind && r.id === row.id) && refers(r, kind, row)).length;
+    if (n) found.push(`${n} ${collection}`);
+  }
+  return [...new Set(found)];
+}
+d.masterHooks.usage = usage;
 export async function deleteRecord(s, kind, id, b = {}) {
   if (PROTECTED.has(kind)) fail("Ledger, stock movements and the audit trail cannot be deleted; post a correction instead", 405);
   const row = await s.get(kind, id);
@@ -254,15 +306,8 @@ export async function deleteRecord(s, kind, id, b = {}) {
   if (kind === "orders" && ((row.invoiceIds || []).length || (await s.all("fulfillments", { orderId: row.id })).length))
     fail("Delete or void the invoices and deliveries created from this order first", 409);
   if (REF_FIELDS[kind]) {
-    const found = [];
-    const collections = [...new Set([...Object.keys(d.TYPES), "expenses", "journals", "stockMoves", "boms", "sequences"])].filter((c) => c !== "audit");
-    for (const collection of collections) {
-      if (collection === kind && kind !== "accounts") continue;
-      const rows = await s.all(collection).catch(() => []);
-      const n = rows.filter((r) => !(collection === kind && r.id === row.id) && refers(r, kind, row)).length;
-      if (n) found.push(`${n} ${collection}`);
-    }
-    if (found.length) fail(`${row.code || row.name || "This record"} is used by ${[...new Set(found)].join(", ")}. Delete those drafts first, or mark it inactive.`, 409);
+    const found = await usage(s, kind, row);
+    if (found.length) fail(`${row.code || row.name || "This record"} is used by ${found.join(", ")}. Delete those drafts first, or mark it inactive.`, 409);
   }
   if (kind === "documents") { await domainInvalidate(s, row); await releaseOrderLines(s, row); }
   if (kind === "fulfillments" || kind === "dispatches") fail("Posted receipts and issues are corrected with a reversal or return", 409);
@@ -420,11 +465,7 @@ export function kgOf(item, quantity4, uoms) {
 export const fefo = (...args) => d.fefo(...args);
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const r1 = (x) => Math.round(x * 10) / 10;
-async function wipAccount(s) {
-  const a = (await s.all("accounts", { code: "1240" }))[0];
-  if (!a) fail("Run the 1.6 company upgrade to create the Work in progress account (1240)");
-  return a.id;
-}
+const wipAccount = (s) => amap.id(s, "1240");
 
 // ---------- production batches ----------
 export async function batch(s, b, old) {
@@ -469,8 +510,40 @@ export async function batchAction(s, id, action, b) {
   const pb = await s.get("productionBatches", id);
   const uoms = await uomMap(s);
   if (action === "cancel") {
-    if (pb.status !== "DRAFT") fail("Only a draft batch with no material issued can be cancelled", 409);
-    return s.set("productionBatches", id, { status: "CANCELLED" });
+    if (pb.status === "DRAFT") return s.set("productionBatches", id, { status: "CANCELLED" });
+    if (pb.status !== "IN_PROGRESS") fail("Reopen the completed order first", 409);
+    // 2.5: everything issued goes back to its store at the cost it left with
+    const when = date(b.date || today()), reason = text(b.reason, "Reason", 500), entries = [];
+    for (const i of pb.issues || []) {
+      const item = await s.get("items", i.itemId);
+      await d.moveStock(s, i.itemId, i.warehouseId, i.quantity4, i.costMinor, when, `${pb.number} material returned`, false, i.tags || []);
+      if (i.costMinor) entries.push({ accountId: item.inventoryAccountId, debitMinor: i.costMinor, description: `${pb.number} ${item.code}` });
+    }
+    if (pb.rmCostMinor) entries.push({ accountId: await wipAccount(s), creditMinor: pb.rmCostMinor, description: `${pb.number} material returned` });
+    const j = entries.length ? await d.journal(s, when, `${pb.number} cancelled: ${reason}`, entries, "PRODUCTION_CANCEL", pb.id) : null;
+    await s.audit("PRODUCTION_CANCELLED", pb.id, { reason });
+    return s.set("productionBatches", id, { status: "CANCELLED", cancelReason: reason, cancelJournalId: j?.id || null, rmCostMinor: 0, issuedKg: 0 });
+  }
+  if (action === "reopen") {
+    if (pb.status !== "COMPLETED") fail("Only a completed order can be reopened", 409);
+    const when = date(b.date || today()), reason = text(b.reason, "Reason", 500), entries = [];
+    const fg = await s.get("items", pb.fgItemId), quantity4 = scaled(String(pb.packsProduced));
+    const tags = (fg.trackingMode || "NONE") === "LOT" ? [{ tag: pb.number, quantity: String(pb.packsProduced) }] : [];
+    const out = await d.moveStock(s, fg.id, pb.outputWarehouseId, quantity4, 0, when, `${pb.number} completion undone`, true, tags, true);
+    if (out) entries.push({ accountId: fg.inventoryAccountId, creditMinor: out, description: `${pb.number} ${fg.code}` });
+    for (const l of pb.packingLines || []) {
+      const item = await s.get("items", l.itemId);
+      await d.moveStock(s, l.itemId, l.warehouseId, l.quantity4, l.costMinor, when, `${pb.number} packing returned`, false, l.tags || []);
+      if (l.costMinor) entries.push({ accountId: item.inventoryAccountId, debitMinor: l.costMinor, description: `${pb.number} packing ${item.code}` });
+    }
+    if (pb.conversionCostMinor) entries.push({ accountId: await amap.id(s, "6300"), debitMinor: pb.conversionCostMinor, description: `${pb.number} labour and overhead` });
+    if (pb.rmCostMinor) entries.push({ accountId: await wipAccount(s), debitMinor: pb.rmCostMinor, description: `${pb.number} back to work in progress` });
+    // stock may have been averaged with other receipts since completion
+    const gap = pb.batchCostMinor - out;
+    if (gap) entries.push({ accountId: await amap.id(s, "6100"), ...(gap > 0 ? { creditMinor: gap } : { debitMinor: -gap }), description: `${pb.number} average cost difference` });
+    const j = await d.journal(s, when, `${pb.number} reopened: ${reason}`, entries, "PRODUCTION_REOPEN", pb.id);
+    await s.audit("PRODUCTION_REOPENED", pb.id, { reason });
+    return s.set("productionBatches", id, { status: "IN_PROGRESS", startedDate: when, completedDate: null, packsProduced: 0, outputKg: 0, wastageKg: 0, yieldPct: 0, wastagePct: 0, packingLines: [], packingCostMinor: 0, conversionCostMinor: 0, batchCostMinor: 0, costPerPackMinor: 0, reopenJournalId: j.id });
   }
   if (action === "issue") {
     if (!["DRAFT", "IN_PROGRESS"].includes(pb.status)) fail("Materials can only be issued to an open batch", 409);
@@ -532,13 +605,13 @@ export async function batchAction(s, id, action, b) {
       const tags = l.tags?.length ? l.tags : await fefo(s, item, l.warehouseId, quantity4, when);
       const c = await d.moveStock(s, item.id, l.warehouseId, quantity4, 0, when, `${pb.number} packing material`, true, tags);
       if (c) entries.push({ accountId: item.inventoryAccountId, creditMinor: c, description: `${pb.number} packing ${item.code}` });
-      packing.push({ itemId: item.id, itemCode: item.code, warehouseId: Number(l.warehouseId), quantity4, quantity: quantity4 / 10000, costMinor: c });
+      packing.push({ itemId: item.id, itemCode: item.code, warehouseId: Number(l.warehouseId), quantity4, quantity: quantity4 / 10000, costMinor: c, tags });
       packingCost += c;
     }
     const rmCost = pb.rmCostMinor || 0;
     const fgCost = rmCost + packingCost + conversion;
     if (conversion) {
-      const absorb = (await s.all("accounts", { code: "6300" }))[0] || fail("Account 6300 (production labour and overheads) is missing");
+      const absorb = { id: await amap.id(s, "6300") };
       entries.push({ accountId: absorb.id, creditMinor: conversion, description: `${pb.number} labour and overhead absorbed` });
     }
     if (fgCost <= 0) fail("The batch has no cost. Issue costed raw materials first.");
@@ -602,7 +675,7 @@ export async function dispatch(s, b) {
     const item = await d.active(s, "items", l.itemId);
     const tags = w.tags?.length ? w.tags : await fefo(s, item, store.id, q, when);
     const cost = await d.moveStock(s, item.id, store.id, q, 0, when, `${number} for ${inv.number}`, true, tags);
-    if (cost) entries.push({ accountId: item.cogsAccountId, debitMinor: cost, description: `${number} ${item.code}`, ...(inv.jobId ? { jobId: inv.jobId, costCategory: "MATERIALS" } : {}) }, { accountId: item.inventoryAccountId, creditMinor: cost, description: `${number} ${item.code}` });
+    if (cost) entries.push({ accountId: item.cogsAccountId, debitMinor: cost, description: `${number} ${item.code}`, ...(l.jobId || inv.jobId ? { jobId: l.jobId || inv.jobId, costCategory: "MATERIALS" } : {}) }, { accountId: item.inventoryAccountId, creditMinor: cost, description: `${number} ${item.code}` });
     l.dispatchedQuantity4 = (l.dispatchedQuantity4 || 0) + q;
     l.costMinor = (l.costMinor || 0) + cost;
     out.push({ lineIndex: i, itemId: item.id, itemCode: item.code, description: l.description, quantity4: q, quantity: q / 10000, unitOfMeasure: item.unitOfMeasure, costMinor: cost, batches: tags.map((t) => t.tag).join(", "), tags });

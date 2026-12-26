@@ -2,6 +2,10 @@
 // commitments, ETC/EAC, billing, IOUs, cash, closure), the IOU lifecycle,
 // budgets, timesheets, material issues, cost allocations, the three role
 // dashboards, the 15 project reports and the administrator's team access guide.
+import { yearStart } from "./fiscal";
+import { PeriodMonth, PeriodRange, periodCode } from "./Fiscal";
+import { fieldLabel, isPointer, linkOf } from "./names";
+import { Sel } from "./Lookup";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api, day, label, minor, money as fmtMoney, Row } from "./client";
 import { DataGrid } from "./Grid";
@@ -107,18 +111,18 @@ export function JobForm({ data, company, perform, onDone, onCancel, preset }: Co
           {!old && <Field label="Job ID (blank = next number)"><input value={v.number} onChange={set("number")} placeholder="Auto" /></Field>}
           <Field label="Job name"><input required value={v.name} onChange={set("name")} /></Field>
           <Field label="Category"><select value={v.category} onChange={set("category")}><option value="">—</option>{(settings.jobCategories || []).map((c: string) => <option key={c}>{c}</option>)}</select></Field>
-          <Field label="Customer (blank = internal job)"><select value={v.customerId} onChange={set("customerId")}><option value="">Internal</option>{(data.customers || []).filter((c: Row) => c.isActive !== false).map((c: Row) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}</select></Field>
-          <Field label="Project manager"><select value={v.managerUserId} onChange={set("managerUserId")}><option value="">—</option>{(data.users || data.people || []).map((u: Row) => <option key={u.id} value={u.id}>{u.fullName}</option>)}</select></Field>
-          <Field label="Parent job (sub-job of)"><select value={v.parentId} onChange={set("parentId")}><option value="">None</option>{parents.map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</select></Field>
+          <Field label="Customer (blank = internal job)"><Sel kind="customers" value={v.customerId} onChange={set("customerId")}><option value="">Internal</option>{(data.customers || []).filter((c: Row) => c.isActive !== false).map((c: Row) => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}</Sel></Field>
+          <Field label="Project manager"><Sel kind="users" value={v.managerUserId} onChange={set("managerUserId")}><option value="">—</option>{(data.users || data.people || []).map((u: Row) => <option key={u.id} value={u.id}>{u.fullName}</option>)}</Sel></Field>
+          <Field label="Parent job (sub-job of)"><Sel kind="jobs" value={v.parentId} onChange={set("parentId")}><option value="">None</option>{parents.map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</Sel></Field>
           <Field label="Start date"><input type="date" required value={v.startDate} onChange={set("startDate")} /></Field>
           <Field label="Expected end date"><input type="date" value={v.endDate} onChange={set("endDate")} /></Field>
-          <Field label="Currency"><select value={v.currencyCode} onChange={set("currencyCode")}>{(data.currencies || [{ code: cur(company) }]).map((c: Row) => <option key={c.code}>{c.code}</option>)}</select></Field>
+          <Field label="Currency"><Sel kind="currencies" value={v.currencyCode} onChange={set("currencyCode")}>{(data.currencies || [{ code: cur(company) }]).map((c: Row) => <option key={c.code}>{c.code}</option>)}</Sel></Field>
           <Field label="Contract value"><input type="number" step="0.01" min="0" value={v.contract} onChange={set("contract")} /></Field>
           <Field label="Estimated total cost"><input type="number" step="0.01" min="0" value={v.estimate} onChange={set("estimate")} /></Field>
           <Field label="Budgeted profit"><input readOnly value={(contract - estimate).toFixed(2)} /></Field>
           <Field label="Business unit / SBU"><input value={v.businessUnit} onChange={set("businessUnit")} /></Field>
-          <Field label="Branch"><select value={v.branchId} onChange={set("branchId")}><option value="">—</option>{(data.branches || []).map((b: Row) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</select></Field>
-          <Field label="Cost centre"><select value={v.costCenterId} onChange={set("costCenterId")}><option value="">—</option>{(data.costCenters || []).map((b: Row) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</select></Field>
+          <Field label="Branch"><Sel kind="branches" value={v.branchId} onChange={set("branchId")}><option value="">—</option>{(data.branches || []).map((b: Row) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</Sel></Field>
+          <Field label="Cost centre"><Sel kind="costCenters" value={v.costCenterId} onChange={set("costCenterId")}><option value="">—</option>{(data.costCenters || []).map((b: Row) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</Sel></Field>
           <Field label="Description / scope" wide><textarea value={v.description} onChange={set("description")} /></Field>
           <Field label="Attachments (contract, PO, quotation – one link per line)" wide><textarea value={v.attachments} onChange={set("attachments")} /></Field>
         </div>
@@ -160,15 +164,15 @@ export function BudgetForm({ data, company, perform, onDone, onCancel, preset }:
       <FormHead title={old ? `Edit budget v${old.versionNo}` : revision ? "Budget revision" : "New job budget"} onCancel={onCancel} />
       <fieldset disabled={busy}>
         <div className="editor-grid">
-          <Field label="Job"><select required disabled={!!old} value={jobId} onChange={(e) => setJobId(e.target.value)}><option value="">Choose…</option>{(data.jobs || []).filter((j: Row) => !["CLOSED", "CANCELLED"].includes(j.status)).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</select></Field>
+          <Field label="Job"><Sel kind="jobs" required disabled={!!old} value={jobId} onChange={(e) => setJobId(e.target.value)}><option value="">Choose…</option>{(data.jobs || []).filter((j: Row) => !["CLOSED", "CANCELLED"].includes(j.status)).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</Sel></Field>
           <Field label="Revenue budget"><input type="number" step="0.01" value={revenue} placeholder={job ? String((job.contractValueMinor || 0) / 100) : ""} onChange={(e) => setRevenue(e.target.value)} /></Field>
           <Field label={revision ? "Reason for revision (required)" : "Notes"} wide><textarea required={revision} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         </div>
-        <table className="data-table"><thead><tr><th>Cost category</th><th>Period (YYYY-MM, optional)</th><th className="num">Budget</th><th>Note</th><th /></tr></thead><tbody>
+        <table className="data-table"><thead><tr><th>Cost category</th><th>Period</th><th className="num">Budget</th><th>Note</th><th /></tr></thead><tbody>
           {lines.map((l, i) => (
             <tr key={i}>
-              <td><select aria-label={`Budget category ${i + 1}`} value={l.category} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, category: e.target.value } : x)))}>{(data.jobCostCategories?.length ? data.jobCostCategories.map((c: Row) => c.code) : COST_CATEGORIES).map((c: string) => <option key={c} value={c}>{catName(data, c)}</option>)}</select></td>
-              <td><input type="month" value={l.period || ""} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, period: e.target.value } : x)))} /></td>
+              <td><Sel kind="jobCostCategories" aria-label={`Budget category ${i + 1}`} value={l.category} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, category: e.target.value } : x)))}>{(data.jobCostCategories?.length ? data.jobCostCategories.map((c: Row) => c.code) : COST_CATEGORIES).map((c: string) => <option key={c} value={c}>{catName(data, c)}</option>)}</Sel></td>
+              <td><PeriodMonth bare optional label={`Budget period ${i + 1}`} company={company} value={l.period || ""} onChange={(v) => setLines(lines.map((x, n) => (n === i ? { ...x, period: v } : x)))} /></td>
               <td className="num"><input aria-label={`Budget amount ${i + 1}`} type="number" step="0.01" min="0" value={l.amount} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, amount: e.target.value } : x)))} /></td>
               <td><input value={l.note || ""} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, note: e.target.value } : x)))} /></td>
               <td><button type="button" className="link-btn" onClick={() => setLines(lines.filter((_, n) => n !== i))}>Remove</button></td>
@@ -197,8 +201,8 @@ export function IouForm({ data, perform, onDone, onCancel, preset }: Common) {
       <FormHead title={old ? `Edit ${old.number}` : "New IOU request"} onCancel={onCancel} />
       <fieldset disabled={busy}>
         <div className="editor-grid">
-          <Field label="Job"><select required value={v.jobId} onChange={set("jobId")}><option value="">Choose…</option>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</select></Field>
-          <Field label="Employee"><select required value={v.resourceId} onChange={set("resourceId")}><option value="">Choose…</option>{emp.map((r: Row) => <option key={r.id} value={r.id}>{r.code} — {r.name}</option>)}</select></Field>
+          <Field label="Job"><Sel kind="jobs" required value={v.jobId} onChange={set("jobId")}><option value="">Choose…</option>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</Sel></Field>
+          <Field label="Employee"><Sel kind="resources" required value={v.resourceId} onChange={set("resourceId")}><option value="">Choose…</option>{emp.map((r: Row) => <option key={r.id} value={r.id}>{r.code} — {r.name}</option>)}</Sel></Field>
           <Field label="Amount requested"><input required type="number" min="0.01" step="0.01" value={v.amount} onChange={set("amount")} /></Field>
           <Field label="Request date"><input type="date" required value={v.requestDate} onChange={set("requestDate")} /></Field>
           <Field label="Required by"><input type="date" value={v.requiredDate} onChange={set("requiredDate")} /></Field>
@@ -227,7 +231,7 @@ function SettleDialog({ data, company, iou, perform, onClose }: { data: Row; com
           <div className="table-scroll"><table className="data-table"><thead><tr><th>Category</th><th>Description</th><th>Receipt / bill no.</th><th className="num">Amount</th><th className="num">Recoverable tax</th><th>No receipt? Reason</th><th /></tr></thead><tbody>
             {lines.map((l, i) => (
               <tr key={i}>
-                <td><select aria-label={`Expense category ${i + 1}`} value={l.category} onChange={(e) => upd(i, "category", e.target.value)}>{(data.jobCostCategories || []).filter((c: Row) => c.kind !== "OVERHEAD").map((c: Row) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></td>
+                <td><Sel kind="jobCostCategories" aria-label={`Expense category ${i + 1}`} value={l.category} onChange={(e) => upd(i, "category", e.target.value)}>{(data.jobCostCategories || []).filter((c: Row) => c.kind !== "OVERHEAD").map((c: Row) => <option key={c.code} value={c.code}>{c.name}</option>)}</Sel></td>
                 <td><input aria-label={`Expense description ${i + 1}`} value={l.description} onChange={(e) => upd(i, "description", e.target.value)} /></td>
                 <td><input aria-label={`Receipt number ${i + 1}`} value={l.reference} onChange={(e) => upd(i, "reference", e.target.value)} /></td>
                 <td className="num"><input aria-label={`Expense amount ${i + 1}`} type="number" step="0.01" value={l.amount} onChange={(e) => upd(i, "amount", e.target.value)} /></td>
@@ -317,8 +321,8 @@ export function TimesheetForm({ data, company, perform, onDone, onCancel, preset
             const upd = (k: string) => (e: any) => setRows(rows.map((x, n) => (n === i ? { ...x, [k]: e.target.value } : x)));
             return (
               <tr key={i}>
-                <td><select aria-label={`Timesheet job ${i + 1}`} value={r.jobId} onChange={upd("jobId")}><option value="">—</option>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</select></td>
-                <td><select aria-label={`Timesheet resource ${i + 1}`} value={r.resourceId} onChange={upd("resourceId")}><option value="">—</option>{res.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></td>
+                <td><Sel kind="jobs" aria-label={`Timesheet job ${i + 1}`} value={r.jobId} onChange={upd("jobId")}><option value="">—</option>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</Sel></td>
+                <td><Sel kind="resources" aria-label={`Timesheet resource ${i + 1}`} value={r.resourceId} onChange={upd("resourceId")}><option value="">—</option>{res.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</Sel></td>
                 <td><input type="date" value={r.date} onChange={upd("date")} /></td>
                 <td className="num"><input aria-label={`Hours ${i + 1}`} type="number" min="0" max="24" step="0.25" value={r.hours} onChange={upd("hours")} /></td>
                 <td><input value={r.activity} onChange={upd("activity")} /></td>
@@ -346,15 +350,15 @@ export function IssueForm({ data, company, perform, onDone, onCancel, preset }: 
       <FormHead title={ret ? `Return materials from ${ret.number}` : "Issue materials to a job"} onCancel={onCancel} />
       <fieldset disabled={busy}>
         <div className="editor-grid">
-          <Field label="Job"><select required disabled={!!ret} value={v.jobId} onChange={(e) => setV({ ...v, jobId: e.target.value })}><option value="">Choose…</option>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</select></Field>
-          <Field label="Store"><select required disabled={!!ret} value={v.warehouseId} onChange={(e) => setV({ ...v, warehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></Field>
+          <Field label="Job"><Sel kind="jobs" required disabled={!!ret} value={v.jobId} onChange={(e) => setV({ ...v, jobId: e.target.value })}><option value="">Choose…</option>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</Sel></Field>
+          <Field label="Store"><Sel kind="warehouses" required disabled={!!ret} value={v.warehouseId} onChange={(e) => setV({ ...v, warehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</Sel></Field>
           <Field label="Date"><input type="date" required value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
           <Field label="Notes"><input value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} /></Field>
         </div>
         <table className="data-table"><thead><tr><th>Item</th><th className="num">{ret ? "Issued" : "On hand"}</th><th className="num">Quantity</th><th>UOM</th><th /></tr></thead><tbody>
           {lines.map((l, i) => { const it = items.find((x: Row) => x.id === Number(l.itemId)); return (
             <tr key={i}>
-              <td><select aria-label={`Issue item ${i + 1}`} disabled={!!ret} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{items.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></td>
+              <td><Sel kind="items" aria-label={`Issue item ${i + 1}`} disabled={!!ret} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{items.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</Sel></td>
               <td className="num">{l.itemId ? (ret ? l.max : onHand(l.itemId)) : ""}</td>
               <td className="num"><input aria-label={`Issue quantity ${i + 1}`} type="number" min="0" step="0.0001" value={l.quantity} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, quantity: e.target.value } : x)))} /></td>
               <td>{it?.unitOfMeasure}</td>
@@ -381,17 +385,17 @@ export function AllocationForm({ data, company, perform, onDone, onCancel }: Com
         <div className="editor-grid">
           <Field label="Date"><input type="date" required value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
           <Field label="Description"><input required value={v.memo} onChange={(e) => setV({ ...v, memo: e.target.value })} /></Field>
-          <Field label="Cost category"><select value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })}>{(data.jobCostCategories || []).map((c: Row) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></Field>
+          <Field label="Cost category"><Sel kind="jobCostCategories" value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })}>{(data.jobCostCategories || []).map((c: Row) => <option key={c.code} value={c.code}>{c.name}</option>)}</Sel></Field>
           <Field label="Basis"><select value={v.basis} onChange={(e) => setV({ ...v, basis: e.target.value })}><option value="PERCENT">Percentage of a total</option><option value="AMOUNT">Fixed amount per job</option></select></Field>
           {v.basis === "PERCENT" && <Field label="Amount to allocate"><input type="number" step="0.01" required value={v.total} onChange={(e) => setV({ ...v, total: e.target.value })} /></Field>}
-          <Field label="Credit account (blank = 6320 Overheads absorbed)"><select value={v.creditAccountId} onChange={(e) => setV({ ...v, creditAccountId: e.target.value })}><option value="">Default</option>{(data.accounts || []).filter((a: Row) => a.isActive !== false).map((a: Row) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</select></Field>
+          <Field label="Credit account (blank = 6320 Overheads absorbed)"><Sel kind="accounts" value={v.creditAccountId} onChange={(e) => setV({ ...v, creditAccountId: e.target.value })}><option value="">Default</option>{(data.accounts || []).filter((a: Row) => a.isActive !== false).map((a: Row) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</Sel></Field>
           <Field label="Benefiting company (inter-company, optional)"><input value={v.benefitingCompany} onChange={(e) => setV({ ...v, benefitingCompany: e.target.value })} /></Field>
           <Field label="Inter-company reference"><input value={v.intercompanyRef} onChange={(e) => setV({ ...v, intercompanyRef: e.target.value })} /></Field>
         </div>
         <table className="data-table"><thead><tr><th>Job</th><th className="num">{v.basis === "PERCENT" ? "%" : "Amount"}</th><th className="num">Allocated</th><th /></tr></thead><tbody>
           {lines.map((l, i) => (
             <tr key={i}>
-              <td><select aria-label={`Allocation job ${i + 1}`} value={l.jobId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, jobId: e.target.value } : x)))}>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</select></td>
+              <td><Sel kind="jobs" aria-label={`Allocation job ${i + 1}`} value={l.jobId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, jobId: e.target.value } : x)))}>{openJobs(data).map((j: Row) => <option key={j.id} value={j.id}>{j.number} — {j.name}</option>)}</Sel></td>
               <td className="num"><input aria-label={`Allocation share ${i + 1}`} type="number" step="0.01" value={v.basis === "PERCENT" ? l.percent : l.amount} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, [v.basis === "PERCENT" ? "percent" : "amount"]: e.target.value } : x)))} /></td>
               <td className="num">{m(v.basis === "PERCENT" ? Math.round((toMinor(v.total || 0) * Number(l.percent || 0)) / 100) : toMinor(l.amount || 0), company)}</td>
               <td><button type="button" className="link-btn" onClick={() => setLines(lines.filter((_, n) => n !== i))}>Remove</button></td>
@@ -580,19 +584,21 @@ export function ProjectRecord({ kind, record: r, data, company, perform, onBack,
   if (kind === "jobIssues" && r.kind === "ISSUE" && canWrite) more.push(["Return materials", () => openPanel("jobIssues", { returnOf: r.id })]);
   const title = { jobBudgets: `Budget v${r.versionNo}`, timesheets: "Timesheet", jobAllocations: "Cost allocation", jobIssues: r.kind === "RETURN" ? "Material return" : "Material issue" }[kind] || kind;
   const lines: Row[] = r.lines || [];
+  const lineKeys = Object.keys(lines[0] || {}).filter((k) => !["quantity4", "period4", "id"].includes(k) && !(kind === "jobIssues" && k === "jobId") && lines.some((l) => l[k] != null && l[k] !== "" && typeof l[k] !== "object" && (!isPointer(k) || linkOf(data, k, l[k], l, kind))));
+  const plainValue = (k: string, v: any, row: Row = r): React.ReactNode => v == null || v === "" ? "" : k.endsWith("Minor") ? m(v, company) : k === "category" || k === "costCategory" ? catName(data, String(v)) : k === "period" && /^\d{4}-\d{2}$/.test(String(v)) ? periodCode(company, v + "-15") : typeof v === "boolean" ? (v ? "Yes" : "No") : /At$/.test(k) ? new Date(v).toLocaleString() : linkOf(data, k, v, row, kind)?.text || (/^[A-Z_]{4,}$/.test(String(v)) ? String(v).charAt(0) + String(v).slice(1).replace(/_/g, " ").toLowerCase() : String(v));
   const cats = (data.jobCostCategories || []).map((x: Row) => x.code);
   return (
     <div className="record-view">
       <div className="record-head">
         <button className="btn secondary back" onClick={onBack} aria-label="Back to list">‹</button>
-        <div className="record-title"><small>{title}</small><h2>{r.number || r.jobNumber || `#${r.id}`}<Status s={r.status} /></h2>{r.jobId && <span className="record-party"><a href="#" onClick={(e) => { e.preventDefault(); onOpen("jobs", (data.jobs || []).find((j: Row) => j.id === r.jobId) || { id: r.jobId }); }}>{jobLabel(data, r.jobId)}</a></span>}</div>
+        <div className="record-title"><small>{title}</small><h2>{r.number || r.jobNumber || title}<Status s={r.status} /></h2>{r.jobId && <span className="record-party"><a href="#" onClick={(e) => { e.preventDefault(); onOpen("jobs", (data.jobs || []).find((j: Row) => j.id === r.jobId) || { id: r.jobId }); }}>{jobLabel(data, r.jobId)}</a></span>}</div>
         <div className="record-toolbar-actions">{primary.map(([l, f], i) => <button key={l} className={i ? "btn secondary" : "btn"} onClick={f}>{l}</button>)}<More items={more} /></div>
       </div>
       <div className="record-summary">
-        {Object.entries(r).filter(([k, v]) => !["lines", "history", "companyId", "id", "version", "createdBy", "updatedAt", "jobId", "journalId", "resourceId", "warehouseId", "returnOf", "creditAccountId", "supersededBy", "approvedBy"].includes(k) && v !== null && v !== "" && typeof v !== "object").map(([k, v]) => <div key={k}><small>{label(k)}</small><span>{k.endsWith("Minor") ? m(v, company) : String(v)}</span></div>)}
+        {Object.entries(r).filter(([k, v]) => !["lines", "history", "companyId", "id", "version", "updatedAt", "jobId", "journalId", "returnOf", "supersededBy", "editors"].includes(k) && v !== null && v !== "" && typeof v !== "object" && (!isPointer(k) || linkOf(data, k, v, r, kind))).map(([k, v]) => <div key={k}><small>{fieldLabel(k)}</small><span>{plainValue(k, v)}</span></div>)}
       </div>
-      {lines.length > 0 && <table className="data-table"><thead><tr>{Object.keys(lines[0]).filter((k) => !["itemId", "costCenterId", "quantity4", "jobId"].includes(k)).map((k) => <th key={k} className={k.endsWith("Minor") || k === "quantity" || k === "percent" ? "num" : ""}>{label(k)}</th>)}</tr></thead><tbody>
-        {lines.map((l, i) => <tr key={i}>{Object.entries(l).filter(([k]) => !["itemId", "costCenterId", "quantity4", "jobId"].includes(k)).map(([k, v]) => <td key={k} className={k.endsWith("Minor") || k === "quantity" || k === "percent" ? "num" : ""}>{k.endsWith("Minor") ? m(v, company) : k === "category" ? catName(data, String(v)) : String(v ?? "")}</td>)}</tr>)}
+      {lines.length > 0 && <table className="data-table"><thead><tr>{lineKeys.map((k) => <th key={k} className={k.endsWith("Minor") || k === "quantity" || k === "percent" ? "num" : ""}>{fieldLabel(k)}</th>)}</tr></thead><tbody>
+        {lines.map((l, i) => <tr key={i}>{lineKeys.map((k) => <td key={k} className={k.endsWith("Minor") || k === "quantity" || k === "percent" ? "num" : ""}>{plainValue(k, l[k], l)}</td>)}</tr>)}
         {kind === "jobBudgets" && <tr className="st-total"><td>Total</td><td /><td className="num">{m(r.totalMinor, company)}</td><td /></tr>}
       </tbody></table>}
       {r.history?.length > 0 && <table className="data-table"><thead><tr><th>When</th><th>Action</th><th>By</th><th>Comment</th></tr></thead><tbody>{r.history.map((h: Row, i: number) => <tr key={i}><td>{String(h.at).slice(0, 16).replace("T", " ")}</td><td>{pretty(h.action)}</td><td>{(data.users || data.people || []).find((u: Row) => u.id === h.by)?.fullName || h.by}</td><td>{h.comment}</td></tr>)}</tbody></table>}
@@ -670,7 +676,7 @@ export const PROJECT_REPORTS: [string, string, string][] = [
 ];
 export function ProjectReports({ company, selected }: { company: Row; selected?: string }) {
   const [id, setId] = useState(selected || "");
-  const [from, setFrom] = useState(day().slice(0, 4) + "-01-01"), [to, setTo] = useState(day());
+  const [from, setFrom] = useState(yearStart(company)), [to, setTo] = useState(day());
   const [rows, setRows] = useState<Row[] | null>(null), [error, setError] = useState("");
   useEffect(() => setId(selected || ""), [selected]);
   useEffect(() => { if (!id) return; setRows(null); setError(""); api(`/projects/report/${id}?companyId=${company.id}&from=${from}&to=${to}`).then(setRows).catch((e) => setError(e.message)); }, [id, from, to, company.id]);
@@ -683,7 +689,7 @@ export function ProjectReports({ company, selected }: { company: Row; selected?:
   );
   return (
     <div>
-      <div className="card record-toolbar"><a className="btn secondary" href="#project-reports">‹ All project reports</a><strong className="report-title">{def[1]}</strong><label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
+      <div className="card record-toolbar"><a className="btn secondary" href="#project-reports">‹ All project reports</a><strong className="report-title">{def[1]}</strong><PeriodRange company={company} from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} /><label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
       {error && <p className="error">{error}</p>}
       {!rows && !error && <p role="status">Running report…</p>}
       {rows && <DataGrid key={id} rows={rows} name={def[1]} company={company} gridKey={"project-report:" + id} />}
@@ -691,62 +697,4 @@ export function ProjectReports({ company, selected }: { company: Row; selected?:
   );
 }
 
-// ---------------- Administrator: activation and team access guide ----------------
-type Perm = { moduleCode: string; canRead?: boolean; canWrite?: boolean; canApprove?: boolean; canDelete?: boolean; bankRole?: string };
-const P = (moduleCode: string, level: "R" | "W" | "A", extra: Partial<Perm> = {}): Perm => ({ moduleCode, canRead: true, canWrite: level !== "R", canApprove: level === "A", ...extra });
-export const TEAMS: { id: string; name: string; does: string[]; perms: Perm[]; projects?: boolean }[] = [
-  { id: "receivables", name: "Receivables team", does: ["Customer invoices, cash sales, debit/credit memos", "Receipts, prepayments and applications", "Customer ageing and statements"], perms: [P("SALES", "W"), P("REPORTS", "R")] },
-  { id: "payables", name: "Payables team", does: ["Supplier bills, bills from GRN, debit memos", "Supplier payments and prepayments", "GRNI and supplier reports"], perms: [P("PURCHASES", "W"), P("REPORTS", "R")] },
-  { id: "sales", name: "Sales team", does: ["Quotes and sales orders, convert to invoice", "Price lists and customer profiles", "Stock availability on orders"], perms: [P("SALES", "W"), P("INVENTORY", "R"), P("REPORTS", "R")] },
-  { id: "purchasing", name: "Purchasing team", does: ["Requisitions, purchase orders and GRNs", "Supplier prices and RFQs", "Open PO and spend reports"], perms: [P("PURCHASES", "W"), P("INVENTORY", "R"), P("REPORTS", "R")] },
-  { id: "stores", name: "Stores / inventory", does: ["Stock adjustments, transfers and counts", "Goods issue notes, production issues", "Stock dashboard and ledger"], perms: [P("INVENTORY", "W"), P("REPORTS", "R")] },
-  { id: "finance-user", name: "Finance user", does: ["Journals, bank movements, bank reconciliation", "Month-end checklist, statements", "Job costing review and allocations (with Projects)"], perms: [P("ACCOUNTING", "W"), P("BANKING", "W", { bankRole: "CLERK" }), P("FINANCE", "W"), P("REPORTS", "R"), P("SALES", "R"), P("PURCHASES", "R")] },
-  { id: "finance-manager", name: "Finance manager", does: ["Everything a finance user does", "Approve postings, reconciliations, write-offs", "Close periods and jobs"], perms: [P("ACCOUNTING", "A"), P("BANKING", "A", { bankRole: "FINANCE_MANAGER" }), P("FINANCE", "A"), P("REPORTS", "R"), P("SALES", "A"), P("PURCHASES", "A"), P("CONTROLS", "R")] },
-  { id: "pm", name: "Project managers", projects: true, does: ["Create jobs, budgets and forecasts (ETC)", "Raise IOUs, timesheets, material issues, POs for their jobs", "PM dashboard and job P&L"], perms: [P("PROJECTS", "W"), P("PURCHASES", "W"), P("INVENTORY", "R"), P("REPORTS", "R")] },
-  { id: "dept-head", name: "Department heads", projects: true, does: ["Approve jobs, budgets, IOUs and timesheets", "Review budget vs actual", "Cannot approve their own requests"], perms: [P("PROJECTS", "A"), P("PURCHASES", "R"), P("REPORTS", "R")] },
-  { id: "project-finance", name: "Project finance", projects: true, does: ["Disburse and settle IOUs, post timesheets", "Allocate overheads, bill milestones", "Run job closure checklist and close jobs"], perms: [P("PROJECTS", "A"), P("ACCOUNTING", "W"), P("SALES", "W"), P("PURCHASES", "W"), P("REPORTS", "R")] },
-  { id: "management", name: "Management", does: ["Read-only access to every module", "Management, stock and project dashboards", "All statements and reports"], perms: ["SALES", "PURCHASES", "INVENTORY", "ACCOUNTING", "BANKING", "FINANCE", "ASSETS", "REPORTS", "PROJECTS"].map((x) => P(x, "R", x === "BANKING" ? { bankRole: "AUDITOR" } : {})) },
-];
-export function AccessGuide({ data, company, perform, isAdmin }: { data: Row; company: Row; perform: Perform; isAdmin: boolean }) {
-  const on = !!data.controlSettings?.[0]?.enableProjects;
-  const [team, setTeam] = useState(TEAMS[0].id), [user, setUser] = useState(""), [mode, setMode] = useState("MERGE"), [msg, setMsg] = useState(""), [error, setError] = useState("");
-  const t = TEAMS.find((x) => x.id === team)!;
-  const users = (data.users || []).filter((u: Row) => u.role !== "ADMIN" && u.isActive !== false);
-  const has = (u: Row, code: string) => (u.permissions || []).find((p: Row) => p.companyId === company.id && p.moduleCode === code);
-  if (!isAdmin) return <p className="muted">Only an administrator can manage access.</p>;
-  return (
-    <div className="access-guide">
-      <section className="card editor">
-        <h3>Projects module</h3>
-        <p>{on ? "Active. Users with Projects access see the Projects workspace; job fields appear on invoices, bills, orders, journals and bank entries." : "Inactive. Activating creates job-cost accounts (5100–5190), the employee advance account (1460), project revenue (4200), cost categories and job numbering."}</p>
-        <button className="btn" onClick={async () => { setError(""); try { await perform("/projects/activate", { enabled: !on }); setMsg(on ? "Projects module deactivated." : "Projects module activated."); } catch (e: any) { setError(e.message); } }}>{on ? "Deactivate Projects" : "Activate Projects module"}</button>
-      </section>
-      <section className="card editor">
-        <h3>Team access templates</h3>
-        <div className="team-grid">
-          {TEAMS.filter((x) => on || !x.projects).map((x) => (
-            <button type="button" key={x.id} className={"team-card " + (team === x.id ? "on" : "")} onClick={() => setTeam(x.id)}>
-              <strong>{x.name}</strong>
-              <ul>{x.does.map((d) => <li key={d}>{d}</li>)}</ul>
-              <small>{x.perms.map((p) => `${pretty(p.moduleCode)} ${p.canApprove ? "approve" : p.canWrite ? "write" : "read"}`).join(" · ")}</small>
-            </button>
-          ))}
-        </div>
-        <div className="editor-grid">
-          <label><span>User</span><select aria-label="User" value={user} onChange={(e) => setUser(e.target.value)}><option value="">Choose…</option>{users.map((u: Row) => <option key={u.id} value={u.id}>{u.fullName} ({u.email})</option>)}</select></label>
-          <label><span>How</span><select value={mode} onChange={(e) => setMode(e.target.value)}><option value="MERGE">Add to the user's current access</option><option value="REPLACE">Replace the user's access in this company</option></select></label>
-        </div>
-        <button className="btn" disabled={!user} onClick={async () => { setMsg(""); setError(""); try { await perform("/projects/access/" + user, { template: t.name, mode, permissions: t.perms }); setMsg(`${t.name} access applied. The user sees it at next sign-in or refresh.`); } catch (e: any) { setError(e.message); } }}>Apply “{t.name}”</button>
-        {error && <p role="alert" className="error">{error}</p>}
-        {msg && <p role="status" className="notice">{msg}</p>}
-      </section>
-      <section className="card">
-        <h3>Who can do what today</h3>
-        <table className="data-table compact"><thead><tr><th>User</th><th>Template</th>{["SALES", "PURCHASES", "INVENTORY", "ACCOUNTING", "BANKING", "FINANCE", "REPORTS", ...(on ? ["PROJECTS"] : [])].map((x) => <th key={x}>{pretty(x)}</th>)}</tr></thead><tbody>
-          {(data.users || []).map((u: Row) => <tr key={u.id}><td>{u.fullName}</td><td>{u.role === "ADMIN" ? "Administrator" : u.accessTemplate || "—"}</td>{["SALES", "PURCHASES", "INVENTORY", "ACCOUNTING", "BANKING", "FINANCE", "REPORTS", ...(on ? ["PROJECTS"] : [])].map((x) => { const p = has(u, x); return <td key={x}>{u.role === "ADMIN" ? "All" : !p ? "" : p.canApprove ? "Approve" : p.canWrite ? "Write" : p.canRead ? "Read" : ""}</td>; })}</tr>)}
-        </tbody></table>
-      </section>
-    </div>
-  );
-}
 export const useProjectsOn = (data: Row) => useMemo(() => !!data.controlSettings?.[0]?.enableProjects, [data.controlSettings]);

@@ -1,3 +1,4 @@
+import * as fiscal from "./fiscal.js";
 import * as bankReference from './bank-reference.js';
 import { fail } from "./db.js";
 import { rate, convert } from "./currency.js";
@@ -7,6 +8,7 @@ import * as amap from "./accounts-map.js";
 import { nextNumber, SERIES } from "./numbering.js";
 import * as projects from "./projects.js";
 import * as jmod from "./journals.js";
+import * as subledger from "./subledger.js";
 import {
   num,
   positive,
@@ -202,6 +204,8 @@ export const TYPES = {
   binMoves: { module: "INVENTORY" },
   stockAdjustments: { module: "INVENTORY" },
   ssclAccruals: { module: "FINANCE" },
+  vatReturns: { module: "FINANCE" },
+  mailOutbox: { module: "CONTROLS" },
   accountMappings: { module: "ACCOUNTING" },
   chequePrints: { module: "BANKING" },
   recurring: { module: "FINANCE" },
@@ -247,16 +251,15 @@ export async function active(s, kind, id) {
   return r;
 }
 export async function openPeriod(s, when) {
-  date(when);
-  const periods = await s.all("periods");
-  const period = periods.find((p) => p.startDate <= when && p.endDate >= when);
-  if (!period || period.status !== "OPEN")
-    fail("The posting date must be in an open fiscal period", 409);
+  return fiscal.postable(s, when);
 }
+// Checks added by other modules (a filed VAT return locks its VAT).
+export const postingGuards = [];
 export async function journal(s, when, memo, lines, sourceType, sourceId) {
-  await openPeriod(s, when);
+  const period = await openPeriod(s, when);
   if (!Array.isArray(lines) || lines.length < 2)
     fail("At least two journal lines are required");
+  for (const guard of postingGuards) await guard(s, when, lines, sourceType);
   const completed = [...await s.all("bankReconciliations", { status: "COMPLETED" }),...await s.all("bankReconSessions",{status:"APPROVED"})];
   for (const reconciliation of completed)
     if (when <= (reconciliation.date||reconciliation.periodTo)) {
@@ -298,6 +301,7 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
     fail("Journal debits must equal credits");
   const bankRefs=await bankReference.journalReferences(s,when,rows,sourceType,sourceId);
   const module = await jmod.moduleOf(s, sourceType, sourceId);
+  fiscal.areaOpen(period, module);
   const batchNumber = await nextNumber(s, `JOURNAL_${module}`, { date: when });
   const entry = await s.add("journals", {
     entryDate: when,
@@ -316,6 +320,9 @@ export async function journal(s, when, memo, lines, sourceType, sourceId) {
   await s.audit("JOURNAL_POSTED", entry.id);
   return entry;
 }
+// 2.5: a reversal mirrors every line with its job, cost category, cost centre and branch,
+// so job and departmental results are undone together with the ledger.
+export const mirror = (lines) => lines.map(({ debitMinor, creditMinor, ...l }) => ({ ...l, debitMinor: creditMinor, creditMinor: debitMinor }));
 export async function stock(s, itemId, warehouseId) {
   const rows = await s.all("stocks", {
     itemId: Number(itemId),
@@ -433,7 +440,12 @@ export async function master(s, kind, b, old) {
   row.isActive = row.isActive !== false;
   if (old) {
     version(old, b);
-    if (old.code !== row.code) fail("Existing master codes are immutable");
+    // 2.5: a code can be corrected until something uses the record (e.g. rename store MAIN to CMB before go-live).
+    if (old.code !== row.code) {
+      const used = masterHooks.usage ? await masterHooks.usage(s, kind, old) : ["records"];
+      if (used.length) fail(`${old.code} is already used by ${used.join(", ")}, so its code cannot change. Change the name instead, or create a new record.`, 409);
+      if ((await s.all(kind, { code: row.code })).length) fail(`Code ${row.code} already exists`, 409);
+    }
   }
   if (kind === "resources") {
     if (!["EMPLOYEE", "EQUIPMENT", "VEHICLE", "SUBCONTRACTOR"].includes(row.resourceType)) row.resourceType = "EMPLOYEE";
@@ -520,6 +532,8 @@ export async function master(s, kind, b, old) {
       )
     )
       fail("Fiscal periods must not overlap");
+    const c = await fiscal.companyOf(s), slot = fiscal.slotOf(c, row.startDate);
+    if (slot.startDate === row.startDate && slot.endDate === row.endDate) Object.assign(row, { periodNo: slot.number, fiscalYear: slot.fiscalYear });
     if (old) fail("Existing periods use close/reopen actions");
     row.status = "OPEN";
   }
@@ -604,8 +618,9 @@ export async function master(s, kind, b, old) {
     } else row.packWeight = 0;
     row.packWeightUom = String(row.packWeightUom || (row.packWeight ? "G" : "")).toUpperCase();
     if (row.itemClass === "FINISHED_GOOD") {
-      if (!(row.packWeight > 0)) fail("Finished goods need a pack weight (for example 250 G)");
-      if (!["G", "KG"].includes(row.packWeightUom)) fail("Pack weight unit must be G or KG");
+      // needed only when output is counted in packs and yield is weighed; other products are made in their own unit
+      if (row.unitOfMeasure === "PACK" && !(row.packWeight > 0)) fail("A finished good counted in PACK needs its pack weight (for example 250 G)");
+      if (row.packWeight > 0 && !["G", "KG"].includes(row.packWeightUom)) fail("Pack weight unit must be G or KG");
     }
     if (row.highValue && uom && uom.uomType !== "WEIGHT")
       fail("High-value items must be stocked in a weight unit (G or KG)");
@@ -848,8 +863,16 @@ export async function document(s, b, old) {
   date(b.date);
   date(b.dueDate);
   if (b.dueDate < b.date) fail("Due date precedes document date");
-  await active(s, "warehouses", b.warehouseId);
   const nativeLines = await calculateLines(s, b.lines, ar);
+  // a store is needed only when the document moves stock; services and project billing have none
+  const stockIds = new Set((await s.all("items")).filter((x) => x.itemType === "STOCK").map((x) => x.id));
+  let warehouseId = Number(b.warehouseId) || null;
+  if (!warehouseId && nativeLines.some((l) => stockIds.has(l.itemId))) {
+    const stores = (await s.all("warehouses")).filter((w) => w.isActive !== false);
+    if (stores.length !== 1) fail("Choose the store: this document has stock items");
+    warehouseId = stores[0].id;
+  }
+  if (warehouseId) await active(s, "warehouses", warehouseId);
   const lines = nativeLines.map((l) => ({
     ...l,
     currencyCode: fx.currencyCode,
@@ -869,7 +892,7 @@ export async function document(s, b, old) {
     partyId: party.id,
     date: b.date,
     dueDate: b.dueDate,
-    warehouseId: Number(b.warehouseId),
+    warehouseId,
     binId: b.binId ? Number(b.binId) : null,
     externalRef: String(b.externalRef || "").trim(),
     lines,
@@ -1228,30 +1251,25 @@ export async function reverseSettlement(s, id, b) {
   date(b.date);
   if (b.date < r.date) fail("Reversal cannot precede the transaction");
   text(b.reason, "Reason", 500);
-  if (
-    (await s.all("bankLines", { status: "MATCHED" })).some(
-      (l) => l.journalId === r.journalId,
-    )
-  )
-    fail("Unmatch the bank entry before reversing", 409);
-  await bankReference.assertJournalMutable(s,r.journalId);
+  // Returned by the bank: the deposit stays reconciled where it is and only the return is new.
+  const returned = s.bankReturn === r.id;
+  if (!returned) {
+    if ((await s.all("bankLines", { status: "MATCHED" })).some((l) => l.journalId === r.journalId)) fail("Unmatch the bank entry before reversing", 409);
+    await bankReference.assertJournalMutable(s, r.journalId);
+  }
   const original = await s.get("journals", r.journalId);
   const j = await journal(
     s,
     b.date,
     b.reason,
-    original.lines.map((l) => ({
-      accountId: l.accountId,
-      debitMinor: l.creditMinor,
-      creditMinor: l.debitMinor,
-    })),
+    mirror(original.lines),
     "SETTLEMENT_REVERSAL",
     r.id,
   );
+  // A returned cheque did pass through the bank twice; any other reversal never reached it.
+  if (!returned && !(r.kind === "AR_RECEIPT" && r.paymentMethod === "CHEQUE")) await bankReference.offsetPair(s, r.journalId, j.id, b.date);
   for (const a of r.allocations) {
     const d = await s.get("documents", a.documentId);
-    if ((await s.all("credits", { documentId: d.id })).length)
-      fail("Receipt has a subsequent credit; use a reviewed correction", 409);
     await s.set("documents", d.id, {
       outstandingMinor: d.outstandingMinor + a.amountMinor,
       outstandingCurrencyMinor:
@@ -1270,8 +1288,12 @@ export async function reverseSettlement(s, id, b) {
       status: "REVERSED",
       reversalDate: b.date,
     });
+  // the cheque that paid it can no longer be presented
+  for (const c of await s.all("cheques", { settlementId: r.id }))
+    if (["ISSUED", "CLEARED"].includes(c.status)) await s.set("cheques", c.id, { status: "CANCELLED", reversalDate: b.date, cancelReason: b.reason });
   await s.audit("SETTLEMENT_REVERSED", r.id);
   return s.set("settlements", r.id, {
+    ...(returned ? { returnedByBank: true } : {}),
     status: "REVERSED",
     reversalJournalId: j.id,
     reversalDate: b.date,
@@ -1288,9 +1310,9 @@ export async function reverseDocument(s, id, b) {
     fail("Revalued documents require a reviewed credit correction", 409);
   if (
     d.fulfillmentId ||
-    (await s.all("credits", { documentId: d.id })).length ||
-    (await s.all("advanceUses", { documentId: d.id })).length ||
-    (await s.all("creditUses", { documentId: d.id })).length
+    (await s.all("credits", { documentId: d.id })).some((c) => c.status !== "REVERSED") ||
+    (await s.all("advanceUses", { documentId: d.id })).some((u) => u.status !== "REVERSED") ||
+    (await s.all("creditUses", { documentId: d.id })).some((u) => u.status !== "REVERSED")
   )
     fail("Use credits for fulfilled or already credited documents", 409);
   if (d.status !== "POSTED" || d.outstandingMinor !== d.totalMinor)
@@ -1307,11 +1329,7 @@ export async function reverseDocument(s, id, b) {
     s,
     b.date,
     b.reason,
-    original.lines.map((l) => ({
-      accountId: l.accountId,
-      debitMinor: l.creditMinor,
-      creditMinor: l.debitMinor,
-    })),
+    mirror(original.lines),
     "DOCUMENT_REVERSAL",
     d.id,
   );
@@ -1639,6 +1657,7 @@ export async function journalDraft(s, b) {
     date: b.date,
     memo: text(b.memo, "Memo", 1000),
     jobId: headerJob,
+    auditAdjustment: !!b.auditAdjustment,
     lines: b.lines.map((l) => { const pl = ["INCOME", "EXPENSE"].includes(plTypes.get(Number(l.accountId))); const job = l.jobId || (pl ? headerJob : null); return { ...l, ...(job ? { jobId: Number(job) } : {}) }; }),
     status: "DRAFT",
     editors: [s.userId],
@@ -1653,6 +1672,7 @@ export async function postJournalDraft(s, id) {
   if (r.status !== "DRAFT") fail("Journal is not a draft");
   await approved(s, "JOURNAL", r);
   const j = await journal(s, r.date, r.memo, r.lines, "MANUAL_JOURNAL", r.id);
+  if (r.auditAdjustment) await s.set("journals", j.id, { auditAdjustment: true });
   return s.set("expenses", r.id, { status: "POSTED", journalId: j.id });
 }
 export async function bankDraft(s, b) {
@@ -2142,146 +2162,18 @@ export async function report(s, kind, asOf = today()) {
     };
   }
   if (kind === "ar-statement" || kind === "ap-statement") {
-    const ar = kind === "ar-statement",
-      docs = (
-        await s.all("documents", { kind: ar ? "AR_INVOICE" : "AP_BILL" })
-      ).filter((d) => d.journalId && d.date <= asOf),
-      payments = (
-        await s.all("settlements", { kind: ar ? "AR_RECEIPT" : "AP_PAYMENT" })
-      ).filter((p) => p.date <= asOf);
-    const rows = [];
-    for (const doc of docs) {
-      rows.push({
-        partyId: doc.partyId,
-        date: doc.date,
-        number: doc.number,
-        type: "DOCUMENT",
-        debitMinor: doc.totalMinor,
-        creditMinor: 0,
-      });
-      if (doc.status === "REVERSED" && doc.reversalDate <= asOf)
-        rows.push({
-          partyId: doc.partyId,
-          date: doc.reversalDate,
-          number: doc.number,
-          type: "DOCUMENT_REVERSAL",
-          debitMinor: 0,
-          creditMinor: doc.totalMinor,
-        });
-    }
-    for (const p of payments) {
-      rows.push({
-        partyId: p.partyId,
-        date: p.date,
-        number: p.number,
-        type: "PAYMENT",
-        debitMinor: 0,
-        creditMinor: p.totalMinor,
-      });
-      if (p.status === "REVERSED" && p.reversalDate <= asOf)
-        rows.push({
-          partyId: p.partyId,
-          date: p.reversalDate,
-          number: p.number,
-          type: "PAYMENT_REVERSAL",
-          debitMinor: p.totalMinor,
-          creditMinor: 0,
-        });
-    }
-    return {
-      rows: rows.sort(
-        (a, b) => a.partyId - b.partyId || a.date.localeCompare(b.date),
-      ),
-    };
+    return { rows: await subledger.statementRows(s, kind === "ar-statement" ? "AR" : "AP", asOf) };
   }
   if (kind === "ar-aging" || kind === "ap-aging") {
-    const ar = kind === "ar-aging";
-    const docs = (
-      await s.all("documents", { kind: ar ? "AR_INVOICE" : "AP_BILL" })
-    ).filter((d) => d.date <= asOf && d.journalId);
-    const settlements = (await s.all("settlements")).filter(
-      (r) =>
-        r.date <= asOf && !(r.status === "REVERSED" && r.reversalDate <= asOf),
-    );
-    const revaluationRows = (await s.all("revaluations")).filter(
-      (r) => r.date <= asOf,
-    );
-    const awaitCredits = (await s.all("credits")).filter((x) => x.date <= asOf);
-    const awaitApplications = [
-      ...(await s.all("advanceUses")),
-      ...(await s.all("creditUses")),
-    ]
-      .filter((x) => x.kind === "APPLY" || x.kind === "APPLICATION")
-      .filter((x) => x.date <= asOf);
+    const { documents, credits } = await subledger.openItems(s, kind === "ar-aging" ? "AR" : "AP", asOf);
     return {
-      rows: docs
-        .filter((d) => !(d.status === "REVERSED" && d.reversalDate <= asOf))
-        .map((d) => {
-          let paid = 0;
-          for (const r of settlements)
-            for (const a of r.allocations)
-              if (a.documentId === d.id) paid += a.amountMinor;
-          const credits = (awaitCredits || [])
-            .filter((c) => c.documentId === d.id)
-            .reduce((n, c) => n + c.appliedMinor, 0);
-          const applications = (awaitApplications || [])
-            .filter((x) => x.documentId === d.id)
-            .reduce((n, x) => n + x.amountMinor, 0);
-          const revalued = (revaluationRows || [])
-            .flatMap((r) => r.lines)
-            .filter((l) => l.documentId === d.id)
-            .reduce((n, l) => n + l.differenceMinor, 0);
-          const outstandingMinor =
-            d.totalMinor - paid - credits - applications + revalued;
-          const days = Math.max(
-            0,
-            Math.floor((Date.parse(asOf) - Date.parse(d.dueDate)) / 86400000),
-          );
-          return {
-            number: d.number,
-            partyId: d.partyId,
-            date: d.date,
-            dueDate: d.dueDate,
-            outstandingMinor,
-            overdueDays: days,
-            bucket:
-              days === 0
-                ? "Current"
-                : days <= 30
-                  ? "1–30"
-                  : days <= 60
-                    ? "31–60"
-                    : days <= 90
-                      ? "61–90"
-                      : "90+",
-          };
-        })
-        .filter((d) => d.outstandingMinor > 0)
-        .concat(
-          await Promise.all(
-            awaitCredits
-              .filter((c) => c.kind === (ar ? "AR_CREDIT" : "AP_CREDIT"))
-              .map(async (c) => {
-                const uses = (await s.all("creditUses", { creditId: c.id }))
-                  .filter((x) => x.date <= asOf)
-                  .reduce((n, x) => n + x.amountMinor, 0);
-                return {
-                  number: c.number,
-                  partyId: c.partyId,
-                  date: c.date,
-                  dueDate: c.date,
-                  outstandingMinor: -(
-                    c.totalMinor -
-                    (c.allocatedOriginalMinor ?? c.appliedMinor) -
-                    uses
-                  ),
-                  overdueDays: 0,
-                  bucket: "Credit",
-                };
-              }),
-          ),
-        )
-        .filter((d) => d.outstandingMinor !== 0),
+      rows: [
+        ...documents.map((d) => {
+          const days = Math.max(0, Math.floor((Date.parse(asOf) - Date.parse(d.dueDate || d.date)) / 86400000));
+          return { number: d.number, partyId: d.partyId, date: d.date, dueDate: d.dueDate || d.date, outstandingMinor: d.outstandingMinor, overdueDays: days, bucket: days === 0 ? "Current" : days <= 30 ? "1–30" : days <= 60 ? "31–60" : days <= 90 ? "61–90" : "90+" };
+        }),
+        ...credits.map((c) => ({ number: c.number, partyId: c.partyId, date: c.date, dueDate: c.date, outstandingMinor: -c.availableMinor, overdueDays: 0, bucket: "Credit" })),
+      ],
     };
   }
   if (kind === "stock-valuation") {

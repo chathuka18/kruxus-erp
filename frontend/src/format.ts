@@ -1,3 +1,4 @@
+import { fiscalCompany, yearStart } from "./fiscal";
 // Formatting helpers shared by reports, statements, dashboard and invoice print.
 // All money travels as integer minor units (cents).
 
@@ -89,11 +90,8 @@ export function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Sri Lankan fiscal year (1 April - 31 March) start for a date. */
-export function fiscalYearStart(isoDate: string): string {
-  const [y, m] = isoDate.split("-").map(Number);
-  return `${m >= 4 ? y : y - 1}-04-01`;
-}
+/** First day of the company's financial year for a date. */
+export const fiscalYearStart = (isoDate: string): string => yearStart(fiscalCompany(), isoDate);
 
 export type DatePreset =
   | "today"

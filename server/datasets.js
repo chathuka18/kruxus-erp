@@ -1,6 +1,7 @@
 import { fail } from "./db.js";
 import { date, today } from "./values.js";
 import * as d from "./domain.js";
+import { accumulatedAt, inBooksFrom } from "./structure.js";
 export async function dataset(s, kind, q) {
   const from = date(q.from || "1900-01-01"),
     to = date(q.to || q.asOf || today());
@@ -92,6 +93,7 @@ export async function dataset(s, kind, q) {
     for (const c of credits.filter(
       (c) =>
         (ar ? c.kind === "AR_CREDIT" : c.kind === "AP_CREDIT") &&
+        c.status !== "REVERSED" &&
         inRange(c.date),
     )) {
       const orig = docs.find((x) => x.id === c.documentId);
@@ -381,17 +383,8 @@ export async function dataset(s, kind, q) {
       status: a.status,
     }));
   }
-  if (kind === "depreciation") {
-    const assets = await s.all("assets");
-    return (await s.all("journals"))
-      .filter((j) => j.sourceType === "DEPRECIATION" && inRange(j.entryDate))
-      .map((j) => ({
-        assetCode: assets.find((a) => a.id === j.sourceId)?.code,
-        assetName: assets.find((a) => a.id === j.sourceId)?.name,
-        period: j.entryDate.slice(0, 7),
-        depreciation: j.totalMinor / 100,
-      }));
-  }
+  if (kind === "depreciation")
+    return (await depreciationRows(s, from, to)).map((r) => ({ assetCode: r.assetCode, assetName: r.assetName, period: r.date.slice(0, 7), depreciation: r.amountMinor / 100 }));
   if (kind === "bankTransactions") {
     const banks = await s.all("bankAccounts"),
       lines = await s.all("bankLines");
@@ -417,14 +410,16 @@ export async function dataset(s, kind, q) {
   fail("Unknown report dataset", 404);
 }
 export async function historicalAssets(s, to) {
-  const js = (await s.all("journals")).filter((j) => j.entryDate <= to);
+  const txns = await s.all("faTransactions"), js = (await s.all("journals")).filter((j) => j.entryDate <= to);
   return (await s.all("assets"))
-    .filter((a) => a.date <= to)
+    .filter((a) => inBooksFrom(a, txns) <= to)
     .map((a) => {
-      const accumulated = js
-          .filter((j) => j.sourceType === "DEPRECIATION" && j.sourceId === a.id)
-          .reduce((n, j) => n + j.totalMinor, 0),
-        capitalized = js.some((j) => j.id === a.journalId),
+      // assets depreciated before 1.9 have no transactions: read their own journals
+      const legacy = !txns.some((t) => t.assetId === a.id);
+      const accumulated = legacy
+          ? js.filter((j) => j.sourceType === "DEPRECIATION" && j.sourceId === a.id).reduce((n, j) => n + j.totalMinor, 0)
+          : accumulatedAt(a, txns, to),
+        capitalized = a.status !== "DRAFT" && (!legacy || js.some((j) => j.id === a.journalId)),
         disposed = a.disposalDate && a.disposalDate <= to;
       return {
         ...a,
@@ -433,4 +428,13 @@ export async function historicalAssets(s, to) {
         netBookMinor: disposed ? 0 : a.costMinor - accumulated,
       };
     });
+}
+// One row per asset and month, whether charged by a run, on its own or at disposal.
+export async function depreciationRows(s, from, to) {
+  const assets = new Map((await s.all("assets")).map((a) => [a.id, a])), rows = [];
+  const txns = (await s.all("faTransactions")).filter((t) => ["DEPRECIATION", "DEPRECIATION_REVERSAL"].includes(t.type) && t.date >= from && t.date <= to);
+  for (const t of txns) rows.push({ id: t.id, date: t.date, assetId: t.assetId, amountMinor: t.amountMinor, journalId: t.journalId, memo: t.type === "DEPRECIATION" ? "Depreciation" : "Depreciation reversed" });
+  const known = new Set(txns.map((t) => t.journalId));
+  for (const j of await s.all("journals")) if (j.sourceType === "DEPRECIATION" && !known.has(j.id) && j.entryDate >= from && j.entryDate <= to && assets.has(j.sourceId)) rows.push({ id: j.id, date: j.entryDate, assetId: j.sourceId, amountMinor: j.totalMinor, journalId: j.id, memo: j.memo });
+  return rows.map((r) => ({ ...r, assetCode: assets.get(r.assetId)?.code, assetName: assets.get(r.assetId)?.name })).sort((a, b) => a.date.localeCompare(b.date) || String(a.assetCode).localeCompare(String(b.assetCode)));
 }

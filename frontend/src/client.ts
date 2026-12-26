@@ -9,6 +9,11 @@ export const label = (s: string) =>
     .replace(/([A-Z])/g, " $1")
     .replace(/^./, (x) => x.toUpperCase())
     .replace(/Minor$/, "")
+    .replace(/ Ids?$/, "")
+    .replace(/ Basis Points$/, " %")
+    .replace(/^Is (Active)$/, "$1")
+    .replace(/^Tags$/, "Lots and serials")
+    .replace(/\b(Gl|Cogs|Fx|Vat|Uom|Pos)\b/g, (x) => x.toUpperCase())
     .trim();
 export const day = () =>
   new Intl.DateTimeFormat("en-CA", {

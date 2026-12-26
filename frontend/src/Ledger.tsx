@@ -1,5 +1,8 @@
 // 2.4: GL batches by module. The posted-entries register, the GL entries of any
 // source record, and the source link on a journal.
+import { yearStart } from "./fiscal";
+import { PeriodRange } from "./Fiscal";
+import { Sel } from "./Lookup";
 import React, { useEffect, useMemo, useState } from "react";
 import { api, day, excel, money, pdf, Row } from "./client";
 
@@ -18,10 +21,10 @@ export const ModuleBadge = ({ m }: { m: string }) => <span className={"mod-badge
 
 const first = (d: string) => d.slice(0, 8) + "01";
 const lastOf = (d: string) => { const x = new Date(d.slice(0, 7) + "-01T00:00:00Z"); x.setUTCMonth(x.getUTCMonth() + 1); x.setUTCDate(0); return x.toISOString().slice(0, 10); };
-function presets(): [string, string, string][] {
+function presets(company: Row): [string, string, string][] {
   const t = day(), lm = new Date(first(t) + "T00:00:00Z"); lm.setUTCDate(0);
   const l = lm.toISOString().slice(0, 10), q = Math.floor((Number(t.slice(5, 7)) - 1) / 3) * 3 + 1;
-  return [["This month", first(t), lastOf(t)], ["Last month", first(l), l], ["This quarter", `${t.slice(0, 4)}-${String(q).padStart(2, "0")}-01`, t], ["Year to date", `${t.slice(0, 4)}-01-01`, t]];
+  return [["This month", first(t), lastOf(t)], ["Last month", first(l), l], ["This quarter", `${t.slice(0, 4)}-${String(q).padStart(2, "0")}-01`, t], ["Year to date", yearStart(company), t]];
 }
 
 export function GlRegister({ company, data, onOpen, query }: { company: Row; data: Row; onOpen: (table: string, r: Row) => void; query: URLSearchParams }) {
@@ -53,11 +56,12 @@ export function GlRegister({ company, data, onOpen, query }: { company: Row; dat
       </div>
       <div className="filter-bar card">
         <div className="seg-control" role="group" aria-label="Period">
-          {presets().map(([l, a, b]) => <button key={l} className={from === a && to === b ? "on" : ""} onClick={() => { setFrom(a); setTo(b); }}>{l}</button>)}
+          {presets(company).map(([l, a, b]) => <button key={l} className={from === a && to === b ? "on" : ""} onClick={() => { setFrom(a); setTo(b); }}>{l}</button>)}
         </div>
+        <PeriodRange company={company} from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} />
         <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label>To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-        <label>Account<select value={account} onChange={(e) => setAccount(e.target.value)}><option value="">All accounts</option>{(data.accounts || []).slice().sort((a: Row, b: Row) => String(a.code).localeCompare(String(b.code))).map((a: Row) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
+        <label>Account<Sel kind="accounts" value={account} onChange={(e) => setAccount(e.target.value)}><option value="">All accounts</option>{(data.accounts || []).slice().sort((a: Row, b: Row) => String(a.code).localeCompare(String(b.code))).map((a: Row) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</Sel></label>
         <label className="grow">Search<input type="search" placeholder="Batch, document, account or text" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <label className="switch-inline"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /> Group by batch</label>
       </div>

@@ -60,6 +60,7 @@ export function inferColumns(rows: Row[], screen: string): Column[] {
   const names = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter(
     (k) =>
       !omit.has(k) &&
+      !/[a-z]Ids?$/.test(k) &&
       !k.startsWith("_") &&
       !rows.some((r) => r[k] != null && typeof r[k] === "object"),
   );
@@ -67,9 +68,13 @@ export function inferColumns(rows: Row[], screen: string): Column[] {
   if (!names.length)
     names.push(
       ...fields
-        .map((f) => f.key)
-        .filter((k) => !omit.has(k) && k !== "password"),
+        .filter((f) => !omit.has(f.key) && !["password", "textarea", "period"].includes(f.type || ""))
+        .map((f) => f.key.replace(/^partyId$/, "name").replace(/([a-z])Ids?$/, "$1").replace(/BasisPoints$/, "Percent")),
     );
+  // record keeping fields are not columns; the row number shows only when nothing else identifies the row
+  const system = new Set(["version", "createdBy", "updatedAt", "updatedBy", "tenantId", "sourceId"]);
+  const named = names.some((k) => ["number", "code", "batchNumber", "name"].includes(k));
+  for (let i = names.length - 1; i >= 0; i--) if (system.has(names[i]) || (named && names[i] === "id") || (/^(journalId|reversalJournalId|createdAt)$/.test(names[i]) && names.length > 4)) names.splice(i, 1);
   const priority = [
     "id",
     "code",
@@ -90,7 +95,7 @@ export function inferColumns(rows: Row[], screen: string): Column[] {
     ...names.filter((k) => !priority.includes(k)),
   ].map((key) => {
     const sample = rows.find((r) => r[key] != null)?.[key],
-      f = fields.find((f) => f.key === key);
+      f = fields.find((f) => f.key === key || f.key.replace(/Ids?$/, "").replace(/BasisPoints$/, "Percent") === key);
     const type = key.endsWith("Minor")
       ? "money"
       : f?.type === "date" ||
@@ -126,7 +131,7 @@ export function inferColumns(rows: Row[], screen: string): Column[] {
         : undefined);
     return {
       key,
-      label: label(key),
+      label: f?.title && f.title.length < 32 && !/\(/.test(f.title) ? f.title : label(key).replace(/^Gl /, "GL "),
       type,
       scale: type === "money" ? 100 : 1,
       options,

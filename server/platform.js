@@ -8,10 +8,11 @@ import { connect, systemDb, systemDbName, inTenant, currentTenant, indexes, Stor
 import { seedCompany } from "./setup.js";
 import * as d from "./domain.js";
 import { nextNumber } from "./numbering.js";
-import { num, positive, text, date } from "./values.js";
+import * as automations from "./automations.js";
+import { num, positive, text, date, localDay, zoneOffset } from "./values.js";
 
 const iso = (x) => String(x || "").slice(0, 10);
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => localDay();
 
 // ================================================================ tenants
 const MAIN = () => ({ code: "main", name: "Main tenant", dbName: systemDbName(), status: "ACTIVE", isMain: true });
@@ -85,7 +86,7 @@ export async function createTenant(b, actor) {
   if (await sys.collection("tenants").findOne({ code })) fail("That tenant code is already used", 409);
   const keys = FEATURES.map(([k]) => k);
   const licensedFeatures = Array.isArray(b.licensedFeatures) ? b.licensedFeatures.filter((k) => keys.includes(k)) : null;
-  const tenant = { code, name, dbName: `${systemDbName()}_${code}`.slice(0, 60), status: "ACTIVE", contactEmail: email, plan: String(b.plan || "STANDARD"), licensedFeatures, maxCompanies: Number(b.maxCompanies || 0), maxUsers: Number(b.maxUsers || 0), validUntil: b.validUntil ? String(b.validUntil).slice(0, 10) : null, createdAt: new Date().toISOString(), createdBy: actor?.email || "system" };
+  const tenant = { code, name, dbName: `${systemDbName()}_${code}`.slice(0, 60), status: "ACTIVE", contactEmail: email, plan: String(b.plan || "STANDARD"), licensedFeatures, maxCompanies: Number(b.maxCompanies || 0), maxUsers: Number(b.maxUsers || 0), validUntil: b.validUntil ? String(b.validUntil).slice(0, 10) : null, createdAt: new Date().toISOString(), createdBy: actor?.email || "system", ...(b.purpose === "TEST" ? { purpose: "TEST" } : {}) };
   await sys.collection("tenants").insertOne({ ...tenant });
   try {
     await inTenant(tenant, () => initialiseDatabase({ email, password, fullName: String(b.adminName || "Tenant administrator"), companyName, currency, setupMode: b.setupMode === "STANDARD" ? "STANDARD" : "CLEAN" }));
@@ -102,6 +103,15 @@ export async function setTenantStatus(code, status) {
   const r = await sys.collection("tenants").findOneAndUpdate({ code }, { $set: { status, updatedAt: new Date().toISOString() } }, { returnDocument: "after", projection: { _id: 0 } });
   if (!r) fail("Tenant not found", 404);
   return r;
+}
+// Only a tenant created for testing can ever be removed, with its database. Client tenants are suspended, never deleted.
+export async function removeTestTenant(code) {
+  const sys = await systemDb(), t = await sys.collection("tenants").findOne({ code });
+  if (!t) fail("Tenant not found", 404);
+  if (t.purpose !== "TEST" || t.dbName === systemDbName()) fail("Only a test tenant can be removed. Suspend a client tenant instead", 409);
+  await inTenant(t, async () => { const { db } = await connect(); if (db.databaseName !== t.dbName && process.env.NODE_ENV !== "test") fail("Tenant database mismatch", 500); await db.dropDatabase(); });
+  await sys.collection("tenants").deleteOne({ code });
+  return { code, removed: true };
 }
 // A brand-new tenant database: indexes, first administrator and first company.
 export async function initialiseDatabase({ email, password, fullName, companyName, currency, setupMode = "CLEAN" }) {
@@ -148,8 +158,8 @@ const P = (spec) => {
 };
 const ALL = (f) => Object.fromEntries(MODULES.map((m) => [m, f]));
 export const ROLE_TEMPLATES = [
-  ["COMPANY_ADMIN", "Company administrator", "Full access to this company, including users, roles, approval maps and settings.", ALL("RWAD")],
-  ["FINANCE_MANAGER", "Finance manager", "Approves and posts finance documents, closes periods, manages banking and fixed assets.", { ACCOUNTING: "RWAD", FINANCE: "RWAD", BANKING: "RWAD", ASSETS: "RWAD", REPORTS: "RWAD", SALES: "RWA", PURCHASES: "RWA", INVENTORY: "R", PROJECTS: "R", CONTROLS: "R" }],
+  ["COMPANY_ADMIN", "Company administrator", "Full rights in the company, including users, roles, approval maps and settings.", ALL("RWAD")],
+  ["FINANCE_MANAGER", "Finance manager", "Approves and posts finance documents, closes periods, manages banking and fixed assets.", { ACCOUNTING: "RWAD", FINANCE: "RWAD", BANKING: "RWAD", ASSETS: "RWAD", REPORTS: "RWAD", SALES: "RWA", PURCHASES: "RWA", INVENTORY: "RA", PROJECTS: "R", CONTROLS: "R" }],
   ["ACCOUNTANT", "Accountant", "Prepares journals, bills, invoices, cash transactions and reconciliations; cannot approve.", { ACCOUNTING: "RW", FINANCE: "RW", BANKING: "RW", ASSETS: "RW", SALES: "RW", PURCHASES: "RW", REPORTS: "R", INVENTORY: "R" }],
   ["AP_CLERK", "AP clerk", "Enters supplier bills, debit memos and payment drafts.", { PURCHASES: "RW", ACCOUNTING: "R", REPORTS: "R" }],
   ["AR_CLERK", "AR clerk", "Enters customer invoices, credit memos and receipts.", { SALES: "RW", ACCOUNTING: "R", REPORTS: "R" }],
@@ -163,7 +173,7 @@ export const ROLE_TEMPLATES = [
   ["AUDITOR", "Auditor (read only)", "Reads everything, changes nothing.", ALL("R")],
 ];
 // 2.2.2: system roles whose rights were narrowed; updated only if nobody edited them.
-const OLD_TEMPLATES = { STORE_KEEPER: { INVENTORY: "RW", PURCHASES: "R", REPORTS: "R" } };
+const OLD_TEMPLATES = { FINANCE_MANAGER: { ACCOUNTING: "RWAD", FINANCE: "RWAD", BANKING: "RWAD", ASSETS: "RWAD", REPORTS: "RWAD", SALES: "RWA", PURCHASES: "RWA", INVENTORY: "R", PROJECTS: "R", CONTROLS: "R" }, STORE_KEEPER: { INVENTORY: "RW", PURCHASES: "R", REPORTS: "R" } };
 const sameRights = (a, b) => JSON.stringify([...a].sort((x, y) => x.moduleCode.localeCompare(y.moduleCode))) === JSON.stringify([...b].sort((x, y) => x.moduleCode.localeCompare(y.moduleCode)));
 export async function seedRoles(s) {
   const have = await s.all("roles");
@@ -205,9 +215,11 @@ export async function saveRole(s, b, old) {
 }
 // Effective permissions = the user's direct permissions OR the rights of every
 // role assigned to the user in that company.
+// access given to a date, such as an external auditor's, stops by itself after it
+export const activeRoles = (user) => (user.companyRoles || []).filter((x) => x.roleIds?.length && !(x.until && x.until < localDay()));
 export async function effectivePermissions(db, user) {
   const direct = user.permissions || [];
-  const assignments = (user.companyRoles || []).filter((x) => x.roleIds?.length);
+  const assignments = activeRoles(user);
   if (!assignments.length) return direct;
   const want = new Set(assignments.flatMap((a) => a.roleIds.map((id) => `${a.companyId}:${id}`)));
   const roles = (await db.collection("roles").find({ companyId: { $in: assignments.map((a) => a.companyId) } }).toArray()).filter((r) => r.isActive !== false && want.has(`${r.companyId}:${r.id}`));
@@ -224,27 +236,85 @@ export async function effectivePermissions(db, user) {
   for (const r of roles) for (const p of r.permissions || []) add(r.companyId, p);
   return [...merged.values()];
 }
-// Grant or remove a user's access to this company and set their roles.
-export async function setAccess(s, userId, b) {
-  const target = await s.db.collection("users").findOne({ id: positive(userId, "User") }, { session: s.session });
-  if (!target) fail("User not found", 404);
-  const company = await s.db.collection("companies").findOne({ id: s.companyId }, { session: s.session });
-  const roleIds = [...new Set((b.roleIds || []).map(Number))];
-  for (const id of roleIds) await d.active(s, "roles", id);
-  const access = b.access !== false;
-  if (access && target.role !== "ADMIN" && !roleIds.length && !(target.permissions || []).some((p) => p.companyId === s.companyId))
-    fail("Tick at least one role: access without a role shows the person almost nothing");
-  if (!access && target.role === "ADMIN") fail("A system administrator always has access to every company");
-  const others = (target.companyRoles || []).filter((x) => x.companyId !== s.companyId);
-  const companyRoles = access ? [...others, { companyId: s.companyId, roleIds }] : others;
-  const permissions = access ? target.permissions || [] : (target.permissions || []).filter((p) => p.companyId !== s.companyId);
-  await s.db.collection("users").updateOne({ id: target.id }, { $set: { companyRoles, permissions } }, { session: s.session });
-  const members = new Set(company.memberIds || []);
-  if (access) members.add(target.id);
-  else members.delete(target.id);
-  await s.db.collection("companies").updateOne({ id: s.companyId }, { $set: { memberIds: [...members] } }, { session: s.session });
-  await s.audit("USER_ACCESS_CHANGED", target.id, { access, roleIds });
-  return { id: target.id, access, roleIds };
+// 2.5: access is kept on the user, company by company. `access` is the full list of
+// companies the person may open and the roles held in each. A role may be named by id or,
+// for a company that has no roles yet, by the code of a standard role, which is then created.
+export async function roleFor(s, code) {
+  const have = (await s.all("roles", { code })).find((r) => r.isActive !== false);
+  if (have) return have.id;
+  const t = ROLE_TEMPLATES.find((x) => x[0] === code) || fail(`Unknown role ${code}`);
+  return (await s.add("roles", { code, name: t[1], description: t[2], permissions: P(t[3]), isSystem: true, isActive: true })).id;
+}
+export async function setUserAccess(s, storeOf, actor, userId, access, { onlyListed = false } = {}) {
+  const users = s.db.collection("users"), companies = s.db.collection("companies"), opt = { session: s.session };
+  const target = (await users.findOne({ id: positive(userId, "User") }, opt)) || fail("User not found", 404);
+  if (!Array.isArray(access)) fail("Company access must be a list");
+  const all = await companies.find({}, opt).toArray();
+  const mayManage = (id) => actor.role === "ADMIN" || (actor.permissions || []).some((p) => p.companyId === id && p.moduleCode === "CONTROLS" && p.canApprove);
+  if (actor.role !== "ADMIN" && actor.id === target.id) fail("You cannot change your own access", 403);
+  const wanted = new Map(), until = new Map(), ends = new Map((target.companyRoles || []).map((x) => [x.companyId, x.until || null]));
+  for (const g of access) {
+    const id = Number(g.companyId), c = all.find((x) => x.id === id);
+    if (!c) fail(`Company ${g.companyId} not found`, 404);
+    if (!mayManage(id)) fail(`You do not administer ${c.name}`, 403);
+    if (wanted.has(id)) fail(`${c.name} is listed twice`);
+    const cs = storeOf(id), roleIds = [];
+    for (const r of g.roleIds || []) roleIds.push((await d.active(cs, "roles", Number(r))).id);
+    for (const code of g.roleCodes || []) roleIds.push(await roleFor(cs, String(code)));
+    if (!roleIds.length && target.role !== "ADMIN" && !(target.permissions || []).some((p) => p.companyId === id)) fail(`Choose at least one role in ${c.name}`);
+    wanted.set(id, [...new Set(roleIds)]);
+    until.set(id, g.until ? date(String(g.until)) : null);
+  }
+  const before = new Map((target.companyRoles || []).map((x) => [x.companyId, x.roleIds]));
+  const companyRoles = [], changes = [];
+  let permissions = target.permissions || [];
+  for (const c of all) {
+    const member = (c.memberIds || []).includes(target.id), keep = !mayManage(c.id) || (onlyListed && !wanted.has(c.id));
+    if (keep) { if (before.has(c.id)) companyRoles.push({ companyId: c.id, roleIds: before.get(c.id), ...(ends.get(c.id) ? { until: ends.get(c.id) } : {}) }); continue; }
+    if (wanted.has(c.id)) {
+      const roleIds = wanted.get(c.id);
+      if (roleIds.length) companyRoles.push({ companyId: c.id, roleIds, ...(until.get(c.id) ? { until: until.get(c.id) } : {}) });
+      if (!member) await companies.updateOne({ id: c.id }, { $addToSet: { memberIds: target.id } }, opt);
+      if (!member || JSON.stringify([...(before.get(c.id) || [])].sort()) !== JSON.stringify([...roleIds].sort()) || (ends.get(c.id) || null) !== until.get(c.id)) changes.push({ companyId: c.id, roleIds, note: `Roles: ${(await storeOf(c.id).all("roles")).filter((r) => roleIds.includes(r.id)).map((r) => r.name).join(", ") || "none"}${until.get(c.id) ? `, until ${until.get(c.id)}` : ""}` });
+    } else if (target.role !== "ADMIN") {
+      permissions = permissions.filter((p) => p.companyId !== c.id);
+      if (member) { await companies.updateOne({ id: c.id }, { $pull: { memberIds: target.id } }, opt); changes.push({ companyId: c.id, removed: true }); }
+    }
+  }
+  await users.updateOne({ id: target.id }, { $set: { companyRoles, permissions } }, opt);
+  for (const x of changes) await storeOf(x.companyId).audit("USER_ACCESS_CHANGED", target.id, x);
+  return { id: target.id, companyRoles };
+}
+// Used by one company's screens and the older API: only the open company changes.
+export async function setAccess(s, userId, b, actor = { role: "ADMIN" }, storeOf = () => s) {
+  if (b.access !== false) {
+    const r = await setUserAccess(s, storeOf, actor, userId, [{ companyId: s.companyId, roleIds: b.roleIds || [], roleCodes: b.roleCodes, until: b.until }], { onlyListed: true });
+    return { id: r.id, access: true, roleIds: r.companyRoles.find((x) => x.companyId === s.companyId)?.roleIds || [] };
+  }
+  const t = (await s.db.collection("users").findOne({ id: positive(userId, "User") }, { session: s.session })) || fail("User not found", 404);
+  if (t.role === "ADMIN") fail("A system administrator always has access to every company");
+  const keep = [];
+  for (const c of await s.db.collection("companies").find({ memberIds: t.id }, { session: s.session }).toArray()) if (c.id !== s.companyId && (actor.role === "ADMIN" || (actor.permissions || []).some((p) => p.companyId === c.id && p.moduleCode === "CONTROLS" && p.canApprove))) { const has = (t.companyRoles || []).find((x) => x.companyId === c.id); keep.push({ companyId: c.id, roleIds: has?.roleIds || [], until: has?.until }); }
+  await setUserAccess(s, storeOf, actor, userId, keep);
+  return { id: t.id, access: false, roleIds: [] };
+}
+// Every user with the companies and roles they hold, and every company with its roles.
+export async function directory(db, storeOf, actor) {
+  const mayManage = (id) => actor.role === "ADMIN" || (actor.permissions || []).some((p) => p.companyId === id && p.moduleCode === "CONTROLS" && p.canApprove);
+  const companies = (await db.collection("companies").find({}).toArray()).filter((c) => mayManage(c.id));
+  const roles = await db.collection("roles").find({ companyId: { $in: companies.map((c) => c.id) } }).toArray();
+  const users = await db.collection("users").find({}, { projection: { _id: 0, passwordHash: 0 } }).toArray();
+  return {
+    standardRoles: ROLE_TEMPLATES.map(([code, name, description]) => ({ code, name, description })),
+    companies: companies.map((c) => ({ id: c.id, code: c.code, name: c.name, roles: roles.filter((r) => r.companyId === c.id && r.isActive !== false).map((r) => ({ id: r.id, code: r.code, name: r.name })) })),
+    users: users.map((u) => ({
+      id: u.id, email: u.email, fullName: u.fullName, role: u.role, isActive: u.isActive !== false, lastLoginAt: u.lastLoginAt || null,
+      companies: companies.filter((c) => u.role === "ADMIN" || (c.memberIds || []).includes(u.id)).map((c) => {
+        const roleIds = (u.companyRoles || []).find((x) => x.companyId === c.id)?.roleIds || [];
+        return { companyId: c.id, name: c.name, roleIds, until: (u.companyRoles || []).find((x) => x.companyId === c.id)?.until || "", roles: roleIds.map((id) => roles.find((r) => r.companyId === c.id && r.id === id)?.name).filter(Boolean), individualRights: (u.permissions || []).filter((p) => p.companyId === c.id).map((p) => p.moduleCode) };
+      }),
+    })),
+  };
 }
 // 2.3: role-centred access. Members of a company role have access to that
 // company; removing someone from their last role there removes the access.
@@ -264,7 +334,7 @@ export async function setRoleMembers(s, roleId, userIds) {
     const roleIds = should ? [...new Set([...(mine?.roleIds || []), role.id])] : (mine?.roleIds || []).filter((x) => x !== role.id);
     const others = (u.companyRoles || []).filter((x) => x.companyId !== s.companyId);
     const keep = roleIds.length || u.role === "ADMIN" || (u.permissions || []).some((p) => p.companyId === s.companyId);
-    await s.db.collection("users").updateOne({ id: u.id }, { $set: { companyRoles: roleIds.length ? [...others, { companyId: s.companyId, roleIds }] : others } }, { session: s.session });
+    await s.db.collection("users").updateOne({ id: u.id }, { $set: { companyRoles: roleIds.length ? [...others, { companyId: s.companyId, roleIds, ...(mine?.until ? { until: mine.until } : {}) }] : others } }, { session: s.session });
     if (keep) members.add(u.id);
     else members.delete(u.id);
     changed.push({ userId: u.id, added: should });
@@ -402,6 +472,9 @@ export async function saveApprovalMap(s, b, old) {
   });
   if (!steps.length) fail("Add at least one step");
   for (const st of steps) if (st.roleId) await d.active(s, "roles", st.roleId);
+  // an approver must be able to open this company
+  const named = [...new Set(steps.flatMap((st) => st.approverIds))], members = new Set((await s.db.collection("companies").findOne({ id: s.companyId }, { session: s.session }))?.memberIds || []);
+  for (const u of await s.db.collection("users").find({ id: { $in: named } }, { session: s.session }).toArray()) if (!members.has(u.id) && u.role !== "ADMIN") fail(`${u.fullName} has no access to this company. Add it under Users first`);
   const row = { code: text(b.code ?? old?.code, "Code", 40).toUpperCase(), name: text(b.name ?? old?.name, "Name", 120), documentType: type, steps, skipRepeatedApprover: (b.skipRepeatedApprover ?? old?.skipRepeatedApprover) !== false, isActive: (b.isActive ?? old?.isActive) !== false, description: String(b.description ?? old?.description ?? "").slice(0, 500) };
   if (!old && (await s.all("approvalMaps", { code: row.code })).length) fail("An approval map with this code exists");
   const saved = old ? await s.set("approvalMaps", old.id, row) : await s.add("approvalMaps", row);
@@ -410,7 +483,7 @@ export async function saveApprovalMap(s, b, old) {
 }
 async function usersWithRole(s, roleId) {
   const rows = await s.db.collection("users").find({}).toArray();
-  return rows.filter((u) => u.isActive !== false && (u.companyRoles || []).some((x) => x.companyId === s.companyId && (x.roleIds || []).includes(roleId))).map((u) => u.id);
+  return rows.filter((u) => u.isActive !== false && activeRoles(u).some((x) => x.companyId === s.companyId && (x.roleIds || []).includes(roleId))).map((u) => u.id);
 }
 // The chains (one per matching map) and steps that apply to this record.
 export async function routes(s, type, record) {
@@ -464,10 +537,19 @@ function advance(chains) {
   }
   return chains.every((c) => c.steps.every((st) => st.status === "APPROVED"));
 }
-async function notify(s, userIds, title, body, link) {
-  for (const userId of [...new Set(userIds)]) if (userId && userId !== s.userId) await s.add("notifications", { userId, title: String(title).slice(0, 200), body: String(body || "").slice(0, 1000), link: link || "", read: false });
+// everyone who works in the area, whether the right comes from a role or directly
+export async function areaUsers(s, module, flag = "canWrite") {
+  const out = [];
+  for (const u of await s.db.collection("users").find({ isActive: { $ne: false } }).toArray())
+    if (u.role === "ADMIN" || (await effectivePermissions(s.db, u)).some((p) => p.companyId === s.companyId && p.moduleCode === module && p[flag])) out.push(u.id);
+  return out;
 }
-const recordLabel = (type, r) => `${APPROVAL_TYPES[type].label.replace(/s$/, "")} ${r.number || r.code || "#" + r.id}`;
+export async function notifyArea(s, module, flag, title, body, link, self = false) { return notify(s, await areaUsers(s, module, flag), title, body, link, self); }
+// `self`: an automation runs in someone's name, and that person must hear about it too
+async function notify(s, userIds, title, body, link, self = false) {
+  for (const userId of [...new Set(userIds)]) if (userId && (self || userId !== s.userId)) await s.add("notifications", { userId, title: String(title).slice(0, 200), body: String(body || "").slice(0, 1000), link: link || "", read: false });
+}
+const recordLabel = (type, r) => `${APPROVAL_TYPES[type].label.replace(/s$/, "")} ${r.number || r.code || r.memo || "#" + r.id}`;
 async function notifyPending(s, a, record) {
   const ids = [];
   for (const c of a.chains) {
@@ -489,7 +571,7 @@ export async function requestMapApproval(s, legacy, record, table) {
   const existing = (await s.all("approvals", { entityType: legacy, entityId: record.id, entityVersion: record.version })).find((x) => ["PENDING", "APPROVED"].includes(x.status));
   if (existing) return existing;
   advance(chains);
-  const a = await s.add("approvals", { mode: "MAP", documentType: type, entityType: legacy, entityId: record.id, entityVersion: record.version, recordTable: table, number: record.number || record.code || "", partyId: record.partyId || null, amountMinor: amount, chains, decisions: [], status: "PENDING", requestedBy: s.userId });
+  const a = await s.add("approvals", { mode: "MAP", documentType: type, entityType: legacy, entityId: record.id, entityVersion: record.version, recordTable: table, number: record.number || record.code || record.memo || "", partyId: record.partyId || null, amountMinor: amount, chains, decisions: [], status: "PENDING", requestedBy: s.userId });
   await notifyPending(s, a, record);
   await s.audit("APPROVAL_REQUESTED", a.id, { documentType: type, entityId: record.id });
   return a;
@@ -545,7 +627,7 @@ export async function inbox(s, userId) {
       if (st && (await canAct(s, st, userId, record)) != null) { mine = true; step = `${c.mapName} › ${st.name}`; }
     }
     const party = record.partyId ? (await s.all(a.recordTable === "orders" && record.kind === "SALES" || record.kind === "AR_INVOICE" ? "customers" : "suppliers", { id: record.partyId }))[0] : null;
-    out.push({ id: a.id, mine, step, documentType: a.documentType, typeLabel: APPROVAL_TYPES[a.documentType]?.label, number: record.number || record.code || `#${record.id}`, entityId: record.id, table: a.recordTable, party: party ? `${party.code} ${party.name}` : "", amountMinor: a.amountMinor, requestedBy: users.find((u) => u.id === a.requestedBy)?.fullName || "", requestedAt: a.createdAt, outdated: record.version !== a.entityVersion });
+    out.push({ id: a.id, mine, step, documentType: a.documentType, typeLabel: APPROVAL_TYPES[a.documentType]?.label, number: record.number || record.code || record.memo || recordLabel(a.documentType, record).replace(/ #\d+$/, ""), entityId: record.id, table: a.recordTable, party: party ? `${party.code} ${party.name}` : "", amountMinor: a.amountMinor, requestedBy: users.find((u) => u.id === a.requestedBy)?.fullName || "", requestedAt: a.createdAt, outdated: record.version !== a.entityVersion });
   }
   return out;
 }
@@ -572,48 +654,51 @@ export async function markRead(s, userId, ids) {
 }
 
 // ================================================================ automation
-export const AUTOMATIONS = {
-  DEPRECIATION: "Calculate depreciation for the previous month",
-  DEFERRAL_RECOGNITION: "Run deferral recognition for the previous month",
-  RECURRING_JOURNALS: "Post recurring journals that are due",
-  REORDER_REQUISITIONS: "Raise draft requisitions for items below reorder level",
-  OVERDUE_ALERTS: "Alert sales and finance about overdue customer invoices",
-  APPROVAL_REMINDERS: "Remind approvers about approvals waiting more than 2 days",
-  LOW_CASH_ALERT: "Alert finance when a cash account falls below its minimum",
-};
+export const AUTOMATIONS = automations.LABELS;
 export function nextRun(sch, from = new Date()) {
-  const t = new Date(from.getTime());
-  const hour = Number(sch.hour ?? 6);
+  // worked out on the local clock, then turned back into UTC
+  const off = zoneOffset(from), t = new Date(from.getTime() + off), hour = Number(sch.hour ?? 6);
   const at = (x) => { x.setUTCHours(hour, 0, 0, 0); return x; };
-  if (sch.frequency === "DAILY") { const n = at(new Date(t)); if (n <= t) n.setUTCDate(n.getUTCDate() + 1); return n.toISOString(); }
-  if (sch.frequency === "WEEKLY") { const n = at(new Date(t)); const dow = Number(sch.dayOfWeek ?? 1); while (n <= t || n.getUTCDay() !== dow) n.setUTCDate(n.getUTCDate() + 1); return n.toISOString(); }
+  const utc = (x) => new Date(x.getTime() - off).toISOString();
+  if (sch.frequency === "DAILY") { const n = at(new Date(t)); if (n <= t) n.setUTCDate(n.getUTCDate() + 1); return utc(n); }
+  if (sch.frequency === "WEEKLY") { const n = at(new Date(t)); const dow = Number(sch.dayOfWeek ?? 1); while (n <= t || n.getUTCDay() !== dow) n.setUTCDate(n.getUTCDate() + 1); return utc(n); }
   const dom = Math.min(28, Math.max(1, Number(sch.dayOfMonth ?? 1)));
   const n = at(new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), dom)));
   if (n <= t) n.setUTCMonth(n.getUTCMonth() + 1);
-  return n.toISOString();
+  return utc(n);
 }
 export async function saveSchedule(s, b, old) {
   const action = String(b.action ?? old?.action ?? "");
   if (!AUTOMATIONS[action]) fail("Choose what the schedule does");
   const frequency = String(b.frequency ?? old?.frequency ?? "MONTHLY");
   if (!["DAILY", "WEEKLY", "MONTHLY"].includes(frequency)) fail("Frequency must be DAILY, WEEKLY or MONTHLY");
-  const row = { name: text(b.name ?? old?.name ?? AUTOMATIONS[action], "Name", 160), action, frequency, dayOfMonth: Number(b.dayOfMonth ?? old?.dayOfMonth ?? 1), dayOfWeek: Number(b.dayOfWeek ?? old?.dayOfWeek ?? 1), hour: Number(b.hour ?? old?.hour ?? 6), isActive: (b.isActive ?? old?.isActive) !== false, runAsUserId: old?.runAsUserId || s.userId, options: { minimumCashMinor: num(b.minimumCashMinor ?? old?.options?.minimumCashMinor ?? 0) } };
+  const row = { name: text(b.name ?? old?.name ?? AUTOMATIONS[action], "Name", 160), action, frequency, dayOfMonth: Number(b.dayOfMonth ?? old?.dayOfMonth ?? 1), dayOfWeek: Number(b.dayOfWeek ?? old?.dayOfWeek ?? 1), hour: Number(b.hour ?? old?.hour ?? 6), isActive: (b.isActive ?? old?.isActive) !== false, runAsUserId: old?.runAsUserId || s.userId, options: automations.options(action, b, old?.options) };
   row.nextRunAt = nextRun(row);
   const saved = old ? await s.set("automationSchedules", old.id, row) : await s.add("automationSchedules", row);
   await s.audit(old ? "AUTOMATION_CHANGED" : "AUTOMATION_CREATED", saved.id);
   return saved;
 }
-const prevMonth = () => { const t = new Date(); t.setUTCDate(1); t.setUTCMonth(t.getUTCMonth() - 1); return t.toISOString().slice(0, 7); };
+const addMonth = (m, n = 1) => { const t = new Date(m + "-01T00:00:00Z"); t.setUTCMonth(t.getUTCMonth() + n); return t.toISOString().slice(0, 7); };
+const prevMonth = () => addMonth(todayIso().slice(0, 7), -1);
 // Runs one schedule inside the caller's transaction. Returns { status, message }.
 export async function runSchedule(s, sch, helpers) {
-  const usersWith = async (module, flag = "canWrite") => (await s.db.collection("users").find({ isActive: { $ne: false } }).toArray()).filter((u) => u.role === "ADMIN" || (u.permissions || []).some((p) => p.companyId === s.companyId && p.moduleCode === module && p[flag])).map((u) => u.id);
+  const usersWith = (module, flag) => areaUsers(s, module, flag), tell = (area, flag, ...m) => notifyArea(s, area, flag, ...m, true);
+  if (automations.RUN[sch.action]) return automations.RUN[sch.action](s, sch.options || {}, helpers, tell);
   switch (sch.action) {
     case "DEPRECIATION": {
-      const p = prevMonth();
-      const prev = await helpers.depreciationPreview(s, p);
-      if (!prev.rows.length) return { status: "NOTHING", message: `No depreciation due for ${p}` };
-      const run = await helpers.runDepreciation(s, { period: p });
-      return { status: "OK", message: `Depreciation ${run.number} posted for ${p}: ${(run.totalMinor / 100).toFixed(2)}` };
+      // every month since the last run, so a missed month gets its own entry in its own period
+      const last = prevMonth(), runs = (await s.all("faDepreciationRuns")).filter((r) => r.status !== "REVERSED").map((r) => r.period).sort();
+      let m = runs.length && addMonth(runs.at(-1)) < last ? addMonth(runs.at(-1)) : last;
+      if (m < addMonth(last, -11)) m = addMonth(last, -11);
+      const done = [], periods = await s.all("periods");
+      for (; m <= last; m = addMonth(m)) {
+        if (!(await helpers.depreciationPreview(s, m)).rows.length) continue;
+        const open = periods.some((p) => p.startDate <= m + "-28" && p.endDate >= m + "-28" && p.status === "OPEN");
+        if (!open && m < last) continue; // a closed month is included in the next open one
+        const run = await helpers.runDepreciation(s, { period: m });
+        done.push(`${run.number} for ${m}: ${(run.totalMinor / 100).toFixed(2)}`);
+      }
+      return done.length ? { status: "OK", message: `Depreciation posted. ${done.join("; ")}` } : { status: "NOTHING", message: `No depreciation due for ${last}` };
     }
     case "DEFERRAL_RECOGNITION": {
       const p = prevMonth();
@@ -623,7 +708,9 @@ export async function runSchedule(s, sch, helpers) {
     case "RECURRING_JOURNALS": {
       const today = todayIso();
       let n = 0;
-      for (const r of await s.all("recurring")) if (r.status === "ACTIVE" && r.nextDate <= today && !r.runs.includes(today.slice(0, 7))) { await helpers.recurringRun(s, r.id, { date: r.nextDate <= today ? today : r.nextDate }); n++; }
+      for (let r of await s.all("recurring"))
+        // each journal is dated its own scheduled day, including any the server missed
+        for (let i = 0; i < 12 && r.status === "ACTIVE" && r.nextDate <= today; i++) { r = await helpers.recurringRun(s, r.id, { date: r.nextDate }); n++; }
       return { status: n ? "OK" : "NOTHING", message: n ? `${n} recurring journal(s) posted` : "No recurring journals due" };
     }
     case "REORDER_REQUISITIONS": {
@@ -639,7 +726,7 @@ export async function runSchedule(s, sch, helpers) {
       }
       if (!lines.length) return { status: "NOTHING", message: "All items are above their reorder level" };
       const r = await helpers.requisition(s, { date: todayIso(), name: "Automatic reorder", reason: "Stock below reorder level (automation)", lines });
-      await notify(s, await usersWith("PURCHASES"), `Reorder requisition ${r.number} raised`, `${lines.length} item(s) below reorder level.`, "#requisitions");
+      await notify(s, await usersWith("PURCHASES"), `Reorder requisition ${r.number} raised`, `${lines.length} item(s) below reorder level.`, "#requisitions", true);
       return { status: "OK", message: `Requisition ${r.number} with ${lines.length} line(s)` };
     }
     case "OVERDUE_ALERTS": {
@@ -647,7 +734,7 @@ export async function runSchedule(s, sch, helpers) {
       const over = (await s.all("documents", { kind: "AR_INVOICE", status: "POSTED" })).filter((x) => x.outstandingMinor > 0 && (x.dueDate || x.date) < today);
       if (!over.length) return { status: "NOTHING", message: "No overdue invoices" };
       const total = over.reduce((n, x) => n + x.outstandingMinor, 0);
-      await notify(s, await usersWith("SALES"), `${over.length} overdue customer invoice(s)`, `Total overdue ${(total / 100).toFixed(2)}. See AR ageing.`, "#ar-ageing");
+      await notify(s, await usersWith("SALES"), `${over.length} overdue customer invoice(s)`, `Total overdue ${(total / 100).toFixed(2)}. See AR ageing.`, "#ar-ageing", true);
       return { status: "OK", message: `${over.length} overdue invoices, ${(total / 100).toFixed(2)}` };
     }
     case "APPROVAL_REMINDERS": {
@@ -664,7 +751,7 @@ export async function runSchedule(s, sch, helpers) {
         if (bal < min) low.push(`${b.code} ${(bal / 100).toFixed(2)}`);
       }
       if (!low.length) return { status: "NOTHING", message: "All cash accounts above the minimum" };
-      await notify(s, await usersWith("BANKING"), "Cash below minimum", low.join("; "), "#bankAccounts");
+      await notify(s, await usersWith("BANKING"), "Cash below minimum", low.join("; "), "#bankAccounts", true);
       return { status: "OK", message: low.join("; ") };
     }
   }
@@ -672,12 +759,18 @@ export async function runSchedule(s, sch, helpers) {
 }
 // Scheduler entry: runs every due schedule of every company of every tenant.
 export async function runDue(helpers, now = new Date()) {
-  return forEveryCompany(async (db, company) => {
-    const due = await db.collection("automationSchedules").find({ companyId: company.id, isActive: { $ne: false }, nextRunAt: { $lte: now.toISOString() } }).toArray();
-    const done = [];
-    for (const sch of due) done.push(await runOne(company.id, sch, helpers, now));
-    return { ran: done.length };
-  });
+  return forEveryCompany(async (db, company) => ({ ran: (await runDueFor(db, company.id, helpers, now)).length }));
+}
+// Due schedules of one company. Each is claimed first, so two servers (or the
+// timer and a person opening the company) can never run the same one twice.
+export async function runDueFor(db, companyId, helpers, now = new Date()) {
+  const done = [];
+  for (const sch of await db.collection("automationSchedules").find({ companyId, isActive: { $ne: false }, nextRunAt: { $lte: now.toISOString() } }).toArray()) {
+    if (sch.isActive === false || sch.nextRunAt > now.toISOString()) continue;
+    const mine = await db.collection("automationSchedules").findOneAndUpdate({ companyId, id: sch.id, nextRunAt: sch.nextRunAt }, { $set: { nextRunAt: nextRun(sch, now) } }, { returnDocument: "after" });
+    if (mine) done.push({ name: sch.name, ...(await runOne(companyId, sch, helpers, now)) });
+  }
+  return done;
 }
 export async function runOne(companyId, sch, helpers, now = new Date()) {
   let outcome;
@@ -690,6 +783,7 @@ export async function runOne(companyId, sch, helpers, now = new Date()) {
   } catch (e) {
     outcome = { status: "FAILED", message: e.message };
   }
+  try { const { db } = await connect(); await automations.deliver(db, companyId); } catch (e) { console.error("mail", e.message); }
   await transaction(companyId, sch.runAsUserId || 1, async (s) => {
     await s.add("automationRuns", { scheduleId: sch.id, action: sch.action, startedAt: now.toISOString(), status: outcome.status, message: outcome.message });
     await s.set("automationSchedules", sch.id, { lastRunAt: now.toISOString(), lastStatus: outcome.status, lastMessage: outcome.message, nextRunAt: nextRun(sch, now) });
@@ -755,15 +849,15 @@ export async function checklist(s) {
   const steps = [
     ["Prepare", "Company details and tax number", !!(c.name && (c.taxNumber || c.tin || c.vatNumber)), "#companies", "Name, address, TIN/VAT number printed on invoices."],
     ["Prepare", "Enable the features this company uses", (await count("controlSettings")) > 0, "#features", "Switch on only what the client bought: fixed assets, manufacturing, projects…"],
-    ["Prepare", "Fiscal periods open for the current month", periods.some((p) => p.startDate <= `${month}-28` && p.endDate >= `${month}-01` && p.status !== "CLOSED"), "#periods", "Create the financial year and open the first month."],
+    ["Prepare", "Fiscal periods open for the current month", periods.some((p) => p.startDate <= `${month}-28` && p.endDate >= `${month}-01` && p.status === "OPEN"), "#periods", "Choose the first month of the financial year and open the periods."],
     ["Financials", "Chart of accounts with statement lines", (await count("accounts")) >= 25, "#accounts", "Import with Data import › Chart of accounts."],
     ["Financials", "Tax codes", (await count("taxRates")) > 0, "#taxRates", "VAT and other tax codes with their GL accounts."],
     ["Financials", "Cash accounts, payment methods and entry types", (await count("bankAccounts")) > 0, "#bankAccounts", "Every bank and petty-cash account."],
     ["Financials", "Customer and vendor classes", (await count("customerClasses")) > 0 && (await count("vendorClasses")) > 0, "#customerClasses", "Classes carry the AR/AP account and terms."],
     ["Operations", "Stores, item classes and items", (await count("items")) > 0, "#items", "Import items after classes and stores."],
     ["Operations", "Fixed asset classes", !feats.enableFixedAssets || (await count("assetCategories")) > 0, "#assetCategories", "Only when Fixed assets is enabled."],
-    ["Security", "Roles reviewed and users assigned", withRoles > 0, "#users-access", "Give each user access to this company and one or more roles."],
-    ["Security", "Approval maps for purchase orders and bills", !feats.enableApprovalMaps || (await count("approvalMaps")) > 0, "#approvalMaps", "Who approves what, from which amount."],
+    ["Security", "Users assigned with their roles", withRoles > 0, "#users", "Open each user and choose the companies and roles."],
+    ["Security", "Approval flows for purchase orders and bills", !feats.enableApprovalMaps || (await count("approvalMaps")) > 0, "#approvalMaps", "Who approves what, from which amount."],
     ["Data", "Opening balances imported", opening > 0, "#data-import", "GL trial balance, open AR and AP items, opening stock."],
     ["Data", "Opening balance clearing (3900) is zero", opening > 0 && clearBal === 0, "#statements?k=trial-balance", clear ? `Balance now ${(clearBal / 100).toFixed(2)}` : "Appears after the first opening import."],
     ["Go-live", "Automation schedules", !feats.enableAutomation || (await count("automationSchedules")) > 0, "#automationSchedules", "Monthly depreciation, recognition, reorder and alerts."],
@@ -780,4 +874,16 @@ export async function paymentApproved(s, record) {
   if (!chains.length) return;
   const ok = (await s.all("approvals", { entityType: "PAYMENT", entityId: record.id })).some((a) => a.mode === "MAP" && ["APPROVED", "CONSUMED"].includes(a.status) && a.entityVersion === record.version);
   if (!ok) fail(`This payment needs approval before its cheque is printed (${chains.map((c) => c.mapName).join(", ")}). Use Request approval on the payment.`, 409);
+}
+
+// 2.6: one switch per automation; the usual ones can be switched on together.
+export async function automationBoard(s) {
+  const f = await features(s), schedules = await s.all("automationSchedules");
+  return { on: !!f.enableAutomation, list: automations.list(f).map((a) => ({ ...a, usual: USUAL.includes(a.key), schedules: schedules.filter((x) => x.action === a.key).sort((p, q) => p.id - q.id) })) };
+}
+const USUAL = ["BANK_RECONCILE", "BANK_ALERTS", "OVERDUE_ALERTS", "BILLS_DUE", "DEPRECIATION", "RECURRING_JOURNALS", "DEFERRAL_RECOGNITION", "OPEN_PERIOD", "MONTH_END_CHECK", "VAT_RETURN_DUE", "APPROVAL_REMINDERS"];
+export async function startUsual(s) {
+  const b = await automationBoard(s), made = [];
+  for (const a of b.list) if (USUAL.includes(a.key) && !a.schedules.length) { await saveSchedule(s, { action: a.key, name: a.label, ...a.every }); made.push(a.key); }
+  return { id: 0, started: made };
 }

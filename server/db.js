@@ -79,10 +79,31 @@ export class Store {
   constructor(db, session, companyId, userId) {
     Object.assign(this, { db, session, companyId, userId });
   }
+  // For work that reads the same tables hundreds of times in one transaction (matching a
+  // bank statement): each table is read once and kept in step with every write made here.
+  fast() {
+    this.kept ??= new Map();
+    return this;
+  }
+  async keep(name) {
+    if (!this.kept.has(name)) {
+      const rows = await this.db.collection(name).find({ companyId: this.companyId }, { session: this.session, projection: { _id: 0, passwordHash: 0 } }).sort({ id: -1 }).toArray();
+      this.kept.set(name, new Map(rows.map((r) => [r.id, r])));
+    }
+    return this.kept.get(name);
+  }
   collection(name) {
-    return this.db.collection(name);
+    const c = this.db.collection(name);
+    if (!this.kept) return c;
+    const kept = this.kept;
+    // a direct write goes past the kept copy, so that table is read again
+    return new Proxy(c, { get: (t, k) => { const v = t[k]; if (typeof v !== "function") return v; if (/^(insert|update|delete|replace|bulk|findOneAnd)/.test(k)) return (...a) => { kept.delete(name); const r = v.apply(t, a); return r?.finally ? r.finally(() => kept.delete(name)) : r; }; return v.bind(t); } });
   }
   async all(name, filter = {}) {
+    if (this.kept && Object.values(filter).every((v) => v === null || typeof v !== "object")) {
+      const want = Object.entries(filter);
+      return [...(await this.keep(name)).values()].filter((r) => want.every(([k, v]) => (v === null ? r[k] == null : Array.isArray(r[k]) ? r[k].includes(v) : r[k] === v))).sort((a, b) => b.id - a.id).map((r) => ({ ...r }));
+    }
     return await this.collection(name)
       .find(
         { companyId: this.companyId, ...filter },
@@ -92,6 +113,11 @@ export class Store {
       .toArray();
   }
   async get(name, id) {
+    if (this.kept) {
+      const r = (await this.keep(name)).get(Number(id));
+      if (!r) fail("Record not found", 404);
+      return { ...r };
+    }
     const r = await this.collection(name).findOne(
       { companyId: this.companyId, id: Number(id) },
       { session: this.session, projection: { _id: 0, passwordHash: 0 } },
@@ -100,6 +126,10 @@ export class Store {
     return r;
   }
   async id() {
+    if (this.kept) {
+      if (!this.ids?.length) { const r = await this.db.collection("sequences").findOneAndUpdate({ _id: `company:${this.companyId}` }, { $inc: { value: 50 } }, { upsert: true, returnDocument: "after", session: this.session }); this.ids = Array.from({ length: 50 }, (_, i) => r.value - 49 + i); }
+      return this.ids.shift();
+    }
     const r = await this.collection("sequences").findOneAndUpdate(
       { _id: `company:${this.companyId}` },
       { $inc: { value: 1 } },
@@ -116,8 +146,17 @@ export class Store {
       createdBy: this.userId,
       createdAt: new Date().toISOString(),
     };
-    await this.collection(name).insertOne(row, { session: this.session });
+    await this.db.collection(name).insertOne(row, { session: this.session });
+    this.kept?.get(name)?.set(row.id, publicRow(row));
     return publicRow(row);
+  }
+  // Many rows in two calls instead of two per row.
+  async addMany(name, bodies) {
+    if (!bodies.length) return [];
+    const r = await this.collection("sequences").findOneAndUpdate({ _id: `company:${this.companyId}` }, { $inc: { value: bodies.length } }, { upsert: true, returnDocument: "after", session: this.session });
+    const at = new Date().toISOString(), rows = bodies.map((b, i) => ({ ...b, companyId: this.companyId, id: r.value - bodies.length + 1 + i, version: 1, createdBy: this.userId, createdAt: at }));
+    await this.collection(name).insertMany(rows, { session: this.session });
+    return rows.map(publicRow);
   }
   async set(name, id, patch) {
     await this.get(name, id);
@@ -130,14 +169,18 @@ export class Store {
       _id: ignoredMongo,
       ...safe
     } = patch;
-    await this.collection(name).updateOne(
+    const now = { ...safe, updatedAt: new Date().toISOString() };
+    for (const k of Object.keys(now)) if (now[k] === undefined) now[k] = null;
+    await this.db.collection(name).updateOne(
       { companyId: this.companyId, id: Number(id) },
       {
-        $set: { ...safe, updatedAt: new Date().toISOString() },
+        $set: now,
         $inc: { version: 1 },
       },
       { session: this.session },
     );
+    const kept = this.kept?.get(name), before = kept?.get(Number(id));
+    if (before) kept.set(before.id, { ...before, ...now, version: before.version + 1 });
     return this.get(name, id);
   }
   async audit(action, entityId, details = {}) {
@@ -235,6 +278,7 @@ export async function indexes(db) {
     "budgets",
     "yearCloses",
     "cheques",
+    "vatReturns",
     "activities",
     "requisitions",
     "supplierPrices",

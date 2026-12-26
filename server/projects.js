@@ -182,7 +182,7 @@ export async function jobAction(s, id, action, b) {
     if (!j.customerId) fail("Set the job customer before billing");
     s.projectApprover = s.projectApprover || false;
     const settings = await d.controls(s);
-    const revenue = (await amap.find(s, "4200"));
+    const revenue = { id: await amap.id(s, "4200") };
     const customer = await s.get("customers", j.customerId);
     const inv = await d.document(s, {
       kind: "AR_INVOICE", docType: "INVOICE", partyId: j.customerId, currencyCode: j.currencyCode, date: date(b.date || today()),
@@ -287,7 +287,7 @@ export async function budgetAction(s, id, action, b) {
 }
 
 // ---------- IOUs ----------
-const iouBalance = (r) => (r.disbursedMinor || 0) - (r.settledMinor || 0) - (r.refundedMinor || 0) - (r.writtenOffMinor || 0);
+export const iouBalance = (r) => (r.disbursedMinor || 0) - (r.settledMinor || 0) - (r.refundedMinor || 0) - (r.writtenOffMinor || 0);
 async function overdueFor(s, resourceId, exceptId) {
   const days = (await d.controls(s)).iouSettleDays ?? 14;
   return (await s.all("ious", { resourceId: Number(resourceId) })).filter((x) => x.id !== exceptId && iouBalance(x) > 0 && x.disbursedDate && new Date(Date.parse(x.disbursedDate) + days * 86400000).toISOString().slice(0, 10) < today());
@@ -696,7 +696,8 @@ export async function dataset(s, kind, q = {}) {
     }
     case "jobClosure": { const out = []; for (const j of c.jobs.filter((x) => ["COMPLETED", "FINANCIAL_CLOSURE", "CLOSED"].includes(x.status))) { const cl = await closure(s, j, c); out.push({ job: `${j.number} ${j.name}`, status: j.status, ...Object.fromEntries(cl.items.map((i) => [i.key, i.status === "OK" ? "OK" : i.detail])), finalProfitMinor: j.closure?.finalProfitMinor ?? cl.financials.netProfitMinor }); } return out; }
     case "unallocated": {
-      const watch = new Set([...c.cats.map((x) => x.accountId), ...c.accounts.filter((a) => a.code === "4200" || a.requireJob).map((a) => a.id)]);
+      const projectRevenue = (await amap.find(s, "4200"))?.id;
+      const watch = new Set([...c.cats.map((x) => x.accountId), ...c.accounts.filter((a) => a.id === projectRevenue || a.requireJob).map((a) => a.id)]);
       return c.journals.filter((j) => inRange(j.entryDate)).flatMap((j) => j.lines.filter((l) => watch.has(l.accountId) && !l.jobId).map((l) => ({ date: j.entryDate, journal: j.id, source: j.sourceType, account: `${c.acct.get(l.accountId)?.code} ${c.acct.get(l.accountId)?.name}`, description: l.description || j.memo, debitMinor: l.debitMinor, creditMinor: l.creditMinor })));
     }
     default: return null;

@@ -1,12 +1,13 @@
+import * as fiscal from "./fiscal.js";
 import * as bankReference from './bank-reference.js';
-import { historicalAssets } from "./datasets.js";
+import { historicalAssets, depreciationRows } from "./datasets.js";
 import { repairAction as repairOps } from "./operations.js";
 import {
   rate as currencyRate,
   convert as currencyConvert,
 } from "./currency.js";
 import { fail } from "./db.js";
-import { num, positive, text, date, scaled, round, version } from "./values.js";
+import { num, positive, text, date, scaled, round, version, localDay } from "./values.js";
 import * as d from "./domain.js";
 import { nextNumber, SERIES } from "./numbering.js";
 export const TYPES = {
@@ -68,7 +69,7 @@ export async function credit(s, b) {
   text(b.reason, "Credit reason", 500);
   const ar = arKind(original.kind),
     party = await s.get(ar ? "customers" : "suppliers", original.partyId),
-    prior = await s.all("credits", { documentId: original.id }),
+    prior = (await s.all("credits", { documentId: original.id })).filter((c) => c.status !== "REVERSED"),
     out = [],
     entries = [];
   const seen = new Set();
@@ -283,15 +284,68 @@ export async function credit(s, b) {
   const taxCreditNoteNumber = ar && totalTax > 0 ? await d.nextTaxNumber(s, "TAX_CREDIT_NOTE", b.date) : null;
   return s.set("credits", c.id, { journalId: j.id, ...(taxCreditNoteNumber ? { taxCreditNoteNumber, originalTaxInvoiceNumber: original.taxInvoiceNumber || null } : {}) });
 }
+// 2.5: a refund through a bank or card account carries a bank reference like any
+// other payment: the one typed, otherwise REF-<memo number>, so refunds (POS card
+// returns included) reach the bank reconciliation instead of being refused.
+async function refundReference(s, b, number, used) {
+  const prior = s.bankReferenceInput;
+  const typed = String(b.bankRef || b.reference || "").trim();
+  const paymentMethod = String(b.paymentMethod || "TRANSFER").toUpperCase();
+  s.bankReferenceInput = { ...b, paymentMethod, ...(paymentMethod === "CHEQUE" ? {} : { bankRef: typed || `REF-${number}${used ? "-" + (used + 1) : ""}` }) };
+  return () => { s.bankReferenceInput = prior; };
+}
+// 2.5: take back a memo entered in error. Its document is open again and the tax and
+// revenue return to the month of the reversal.
+async function reverseCredit(s, c, b) {
+  const reason = text(b.reason, "Reason", 500);
+  if ((await s.all("creditUses", { creditId: c.id })).some((u) => u.status !== "REVERSED")) fail("This memo has been applied or refunded; undo that first", 409);
+  if (c.lines.some((l) => l.costMinor)) fail("Goods came back into stock on this memo. Invoice (or receive) them again instead of reversing it.", 409);
+  if ((await s.all("posReturns", { creditId: c.id })).length) fail("A POS return cannot be reversed; sell the goods again", 409);
+  const j = await s.get("journals", c.journalId);
+  const rev = await d.journal(s, b.date, `Reverse ${c.number}: ${reason}`, d.mirror(j.lines), "CREDIT_REVERSAL", c.id);
+  const doc = await s.get("documents", c.documentId);
+  const credited = new Map(c.lines.filter((l) => !l.physicalReturn).map((l) => [l.lineIndex, l.quantity4]));
+  await s.set("documents", doc.id, {
+    outstandingMinor: doc.outstandingMinor + c.appliedMinor,
+    outstandingCurrencyMinor: (doc.outstandingCurrencyMinor ?? doc.outstandingMinor) + (doc.rate8 && doc.rate8 !== 100000000 ? round(BigInt(c.appliedMinor) * 100000000n, doc.rate8) : c.appliedMinor),
+    lines: doc.lines.map((l, i) => (l.creditedQuantity4 && credited.has(i) ? { ...l, creditedQuantity4: Math.max(0, l.creditedQuantity4 - credited.get(i)) } : l)),
+  });
+  await s.audit("CREDIT_REVERSED", c.id, { reason });
+  return s.set("credits", c.id, { status: "REVERSED", availableMinor: 0, reversalDate: b.date, reversalJournalId: rev.id, reversalReason: reason });
+}
+// 2.5: undo an application of memos and prepayments: the documents and the credits are open again.
+export async function reverseApplication(s, id, b) {
+  const a = await s.get("applications", id);
+  if (a.status === "REVERSED") fail("Already reversed", 409);
+  await after(b.date, a.date);
+  const reason = text(b.reason, "Reason", 500);
+  await d.openPeriod(s, b.date);
+  for (const l of a.lines) {
+    const credit = l.sourceType === "credit", table = credit ? "creditUses" : "advanceUses", key = credit ? "creditId" : "advanceId";
+    const use = (await s.all(table, { [key]: l.sourceId, documentId: l.documentId })).find((u) => u.status !== "REVERSED" && u.amountMinor === l.amountMinor && u.date === a.date);
+    if (!use) fail(`The application of ${l.sourceNumber} to ${l.documentNumber} was already changed`, 409);
+    const src = await s.get(credit ? "credits" : "advances", l.sourceId), doc = await s.get("documents", l.documentId);
+    let journalId = null;
+    if (use.journalId) journalId = (await d.journal(s, b.date, `Reverse ${a.number}: ${reason}`, d.mirror((await s.get("journals", use.journalId)).lines), "ADVANCE_APPLY_REVERSAL", src.id)).id;
+    await s.set(table, use.id, { status: "REVERSED", reversalDate: b.date, reversalJournalId: journalId });
+    await s.set(credit ? "credits" : "advances", src.id, { availableMinor: src.availableMinor + l.amountMinor });
+    await s.set("documents", doc.id, { outstandingMinor: doc.outstandingMinor + l.amountMinor, outstandingCurrencyMinor: (doc.outstandingCurrencyMinor ?? doc.outstandingMinor) + l.amountMinor });
+  }
+  await s.audit("APPLICATION_REVERSED", id, { reason });
+  return s.set("applications", id, { status: "REVERSED", reversalDate: b.date, reversalReason: reason });
+}
 export async function creditAction(s, id, action, b) {
   const c = await s.get("credits", id),
     ar = arKind(c.kind),
     party = await s.get(ar ? "customers" : "suppliers", c.partyId);
   await after(b.date, c.date);
+  if (c.status === "REVERSED") fail("This memo is reversed", 409);
+  if (action === "reverse") return reverseCredit(s, c, b);
   const value = num(b.amountMinor, "Amount", 1);
   if (value > c.availableMinor) fail("Amount exceeds unused credit");
   if (action === "refund") {
     const a = await cash(s, b.cashAccountId);
+    const done = await refundReference(s, b, c.number, (await s.all("creditUses", { creditId: id })).length);
     const j = await d.journal(
       s,
       b.date,
@@ -300,6 +354,7 @@ export async function creditAction(s, id, action, b) {
       "CREDIT_REFUND",
       id,
     );
+    done();
     await s.add("creditUses", {
       creditId: id,
       kind: "REFUND",
@@ -382,11 +437,22 @@ export async function advance(s, b) {
 export async function advanceAction(s, id, action, b) {
   const a = await s.get("advances", id),
     ar = arKind(a.kind),
-    p = await s.get(ar ? "customers" : "suppliers", a.partyId),
-    value = num(b.amountMinor, "Amount", 1);
+    p = await s.get(ar ? "customers" : "suppliers", a.partyId);
   await after(b.date, a.date);
+  if (a.status === "REVERSED") fail("This prepayment is reversed", 409);
+  if (action === "reverse") {
+    if (a.settlementId) fail("This prepayment is the unallocated part of a receipt or payment; reverse that instead", 409);
+    if (a.availableMinor !== a.totalMinor) fail("This prepayment has been applied or refunded; undo that first", 409);
+    const reason = text(b.reason, "Reason", 500);
+    await bankReference.assertJournalMutable(s, a.journalId);
+    const rev = await d.journal(s, b.date, `Reverse ${a.number}: ${reason}`, d.mirror((await s.get("journals", a.journalId)).lines), "ADVANCE_REVERSAL", id);
+    await bankReference.offsetPair(s, a.journalId, rev.id, b.date);
+    await s.audit("ADVANCE_REVERSED", id, { reason });
+    return s.set("advances", id, { status: "REVERSED", availableMinor: 0, reversalDate: b.date, reversalJournalId: rev.id });
+  }
+  const value = num(b.amountMinor, "Amount", 1);
   if (value > a.availableMinor) fail("Insufficient unused advance");
-  let entries, inv;
+  let entries, inv, done = () => {};
   if (action === "apply") {
     inv = await s.get("documents", b.documentId);
     if (
@@ -404,6 +470,7 @@ export async function advanceAction(s, id, action, b) {
   } else if (action === "refund") {
     const bank = await cash(s, b.cashAccountId);
     entries = [side(a.controlAccountId, value, ar), side(bank.id, value, !ar)];
+    done = await refundReference(s, b, a.number, (await s.all("advanceUses", { advanceId: id })).length);
   } else fail("Unknown advance action");
   const j = await d.journal(
     s,
@@ -413,6 +480,7 @@ export async function advanceAction(s, id, action, b) {
     "ADVANCE_" + action.toUpperCase(),
     id,
   );
+  done();
   if (inv)
     await s.set("documents", inv.id, {
       outstandingMinor: inv.outstandingMinor - value,
@@ -812,10 +880,12 @@ export async function assetTransfer(s, id, b) {
   return s.set("assets", id, { branchId: branch.id });
 }
 export async function yearClose(s, b) {
+  // the calendar names the year; its dates and the closing date follow
+  if (b.fiscalYear) { const r = fiscal.rangeOf(await fiscal.companyOf(s), Number(b.fiscalYear)); b = { ...b, ...r, date: new Date(Date.parse(r.to) + 86400000).toISOString().slice(0, 10) }; }
   date(b.from);
   date(b.to);
   if (b.from > b.to) fail("Invalid fiscal year");
-  if ((await s.all("yearCloses")).some((c) => c.from <= b.to && c.to >= b.from))
+  if ((await s.all("yearCloses")).some((c) => fiscal.live(c) && c.from <= b.to && c.to >= b.from))
     fail("Year already closed or overlaps a closed year");
   const periods = (await s.all("periods"))
     .filter((p) => p.startDate >= b.from && p.endDate <= b.to)
@@ -842,8 +912,9 @@ export async function yearClose(s, b) {
   )
     fail("Unposted documents remain in the year");
   const accounts = await s.all("accounts"),
+    // last year's closing entry is posted on the first day of this year: it is not this year's activity
     journalRows = (await s.all("journals")).filter(
-      (j) => j.entryDate >= b.from && j.entryDate <= b.to,
+      (j) => j.entryDate >= b.from && j.entryDate <= b.to && !/^YEAR_CLOSE/.test(j.sourceType),
     ),
     lines = [];
   let net = 0;
@@ -866,6 +937,7 @@ export async function yearClose(s, b) {
     from: b.from,
     to: b.to,
     date: b.date,
+    ...(b.fiscalYear ? { fiscalYear: Number(b.fiscalYear) } : {}),
     status: "POSTED",
   });
   const j = await d.journal(
@@ -1120,21 +1192,20 @@ export async function reverseJournal(s, id, b) {
     s,
     b.date,
     b.reason,
-    j.lines.map((l) => ({
-      accountId: l.accountId,
-      debitMinor: l.creditMinor,
-      creditMinor: l.debitMinor,
-    })),
+    d.mirror(j.lines),
     "MANUAL_REVERSAL",
     id,
   );
+  await bankReference.offsetPair(s, id, r.id, b.date);
+  // the voucher follows its journal, so the voucher list never shows a reversed entry as live
+  for (const v of await s.all("expenses", { journalId: id })) await s.set("expenses", v.id, { status: "REVERSED", reversalJournalId: r.id, reversalDate: b.date });
   return s.set("journals", id, {
     reversalJournalId: r.id,
     reversalDate: b.date,
   });
 }
 export async function reporting(s, kind, q = {}) {
-  const end = date(q.asOf || q.to || new Date().toISOString().slice(0, 10)),
+  const end = date(q.asOf || q.to || localDay()),
     start = date(q.from || "1900-01-01");
   if (start > end) fail("Report start date exceeds end date");
   if (kind === "withholding")
@@ -1174,7 +1245,7 @@ export async function reporting(s, kind, q = {}) {
       (j) =>
         j.entryDate >= start &&
         j.entryDate <= end &&
-        j.sourceType !== "YEAR_CLOSE",
+        !/^YEAR_CLOSE/.test(j.sourceType),
     );
   if (kind === "budget-actual") {
     const rows = [];
@@ -1185,7 +1256,7 @@ export async function reporting(s, kind, q = {}) {
             j.entryDate >= b.from &&
             j.entryDate <= b.to &&
             j.entryDate <= end &&
-            j.sourceType !== "YEAR_CLOSE",
+            !/^YEAR_CLOSE/.test(j.sourceType),
         );
       const actual = js
         .flatMap((j) => j.lines)
@@ -1213,18 +1284,7 @@ export async function reporting(s, kind, q = {}) {
   }
   if (kind === "asset-register")
     return { rows: await historicalAssets(s, end) };
-  if (kind === "depreciation")
-    return {
-      rows: journals
-        .filter((j) => j.sourceType === "DEPRECIATION")
-        .map((j) => ({
-          id: j.id,
-          date: j.entryDate,
-          assetId: j.sourceId,
-          amountMinor: j.totalMinor,
-          memo: j.memo,
-        })),
-    };
+  if (kind === "depreciation") return { rows: await depreciationRows(s, start, end) };
   if (kind === "supplier-performance") {
     const receipts = await s.all("fulfillments"),
       orders = await s.all("orders"),
@@ -1339,13 +1399,7 @@ export async function reporting(s, kind, q = {}) {
   if (kind === "general-ledger" && q.from)
     return {
       rows: journals.flatMap((j) =>
-        j.lines.map((l) => ({
-          ...l,
-          date: j.entryDate,
-          entryId: j.id,
-          memo: j.memo,
-          code: accounts.find((a) => a.id === l.accountId)?.code,
-        })),
+        d.mirror(j.lines),
       ),
     };
   return null;
@@ -1428,6 +1482,7 @@ export async function reverseBank(s, id, b) {
       "BANK_REVERSAL",
       id,
     );
+  await bankReference.offsetPair(s, r.journalId, rev.id, b.date);
   await s.audit("BANK_REVERSED", id);
   return s.set("expenses", id, {
     status: "REVERSED",

@@ -4,6 +4,7 @@
 // new accounts and new sub-accounts flow in through each account's statement line.
 import { fail } from "./db.js";
 import { date, today } from "./values.js";
+import { startOf, companyOf } from "./fiscal.js";
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const addDays = (s, n) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
@@ -62,7 +63,7 @@ function balances(journals, from, to, { skipYearClose = false } = {}) {
   const map = new Map();
   for (const j of journals) {
     if (j.entryDate > to || (from && j.entryDate < from)) continue;
-    if (skipYearClose && j.sourceType === "YEAR_CLOSE") continue;
+    if (skipYearClose && /^YEAR_CLOSE/.test(j.sourceType)) continue;
     for (const l of j.lines) {
       const r = map.get(l.accountId) || { debit: 0, credit: 0 };
       r.debit += l.debitMinor;
@@ -90,13 +91,12 @@ const add = (...arrs) => arrs[0].map((_, i) => arrs.reduce((t, a) => t + a[i], 0
 const neg = (a) => a.map((v) => -v);
 
 export async function statement(s, kind, q = {}) {
-  const to = date(q.to || q.asOf || today());
-  const from = date(q.from || to.slice(0, 4) + "-01-01");
+  const to = date(q.to || q.asOf || today()), company = await companyOf(s);
+  const from = date(q.from || startOf(company, to));
   if (from > to) fail("The start date is after the end date");
   const compare = ["none", "prior-period", "prior-year", "monthly"].includes(q.compare) ? q.compare : "none";
   const showZero = q.showZero === "true" || q.showZero === true;
   const { accounts, journals, byId } = await ledger(s);
-  const company = await s.collection("companies").findOne({ id: s.companyId });
   const base = { kind, from, to, compare, companyName: company?.name, currency: company?.baseCurrency, generatedAt: new Date().toISOString() };
 
   if (kind === "profit-loss") {
@@ -214,7 +214,7 @@ export async function statement(s, kind, q = {}) {
 // General-ledger drill-down for one account (optionally with its sub-accounts).
 export async function accountLedger(s, q) {
   const to = date(q.to || today());
-  const from = date(q.from || to.slice(0, 4) + "-01-01");
+  const from = date(q.from || startOf(await companyOf(s), to));
   const { accounts, journals, byId } = await ledger(s);
   const root = byId.get(Number(q.accountId));
   if (!root) fail("Account not found", 404);

@@ -1,3 +1,6 @@
+import { fieldLabel, isPointer, kindOf, linkOf, percent } from "./names";
+import { monthOf } from "./fiscal";
+import { RecordHistory } from "./Audit";
 // The document screen: header with status, the actions that belong to the record
 // (primary buttons + "⋯" menu), summary, lines, related documents, GL journal,
 // and print. Every list opens records here.
@@ -95,8 +98,8 @@ export function RecordView({ kind, record: r, data, company, actions, onBack, on
   useEffect(() => { const c = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); }; document.addEventListener("mousedown", c); return () => document.removeEventListener("mousedown", c); }, []);
   useEffect(() => { setTab("details"); setPrinting(false); }, [r.id, kind]);
   const [fileCount, setFileCount] = useState(0), [glCount, setGlCount] = useState(0);
-  useEffect(() => { setGlCount(0); if (kind === "journals") return; api(`/gl/source-journals?companyId=${company.id}&table=${kind}&id=${r.id}`).then((x: Row[]) => setGlCount(x.length)).catch(() => setGlCount(0)); }, [r.id, kind, r.status]);
-  useEffect(() => { api(`/attachments?companyId=${company.id}&kind=${kind}&id=${r.id}`).then((x: Row[]) => setFileCount(x.length)).catch(() => setFileCount(0)); }, [r.id, kind, tab]);
+  useEffect(() => { setGlCount(0); if (kind === "journals" || kind === "companies") return; api(`/gl/source-journals?companyId=${company.id}&table=${kind}&id=${r.id}`).then((x: Row[]) => setGlCount(x.length)).catch(() => setGlCount(0)); }, [r.id, kind, r.status]);
+  useEffect(() => { if (kind !== "companies") api(`/attachments?companyId=${company.id}&kind=${kind}&id=${r.id}`).then((x: Row[]) => setFileCount(x.length)).catch(() => setFileCount(0)); }, [r.id, kind, tab]);
   const cur = r.currencyCode || company.baseCurrency;
   const ap = String(r.kind || "").startsWith("AP") || r.kind === "PURCHASE";
   const party = r.partyId ? (data[ap ? "suppliers" : "customers"] || []).find((p: Row) => p.id === r.partyId) : null;
@@ -108,24 +111,17 @@ export function RecordView({ kind, record: r, data, company, actions, onBack, on
     : kind === "orders" ? ({ QUOTE: "Sales quote", SALES: "Sales order", PURCHASE: "Purchase order" } as Row)[r.kind] || "Order"
     : kind === "settlements" ? (ap ? "Payment" : "Receipt") : kind === "credits" ? (ap ? "Debit memo" : "Credit memo")
     : kind === "journals" ? "GL batch" : kind === "fulfillments" ? (ap ? "Goods receipt" : "Delivery") : kind === "dispatches" ? "Goods issue note" : kind === "productionBatches" ? "Production order" : label(kind).replace(/s$/, "");
-  const name = (coll: string, id: any) => { const x = (data[coll] || []).find((y: Row) => y.id === Number(id)); return x ? `${x.code || x.number || ""} ${x.name || ""}`.trim() : id; };
   const show = (k: string, v: any): React.ReactNode => {
     if (v == null || v === "") return "—";
-    if (k === "partyId") return party ? `${party.code} — ${party.name}` : v;
     if (/Minor$/.test(k)) return money(v, cur);
+    if (/BasisPoints$/.test(k)) return percent(v);
     if (typeof v === "boolean") return v ? "Yes" : "No";
-    if (k === "binId" || k === "fromBinId" || k === "toBinId") return name("bins", v);
-    if (k === "warehouseId" || k === "outputWarehouseId" || k === "defaultWarehouseId") return name("warehouses", v);
-    if (k === "itemId" || k === "fgItemId") return name("items", v);
-    const REF: Row = { categoryId: "assetCategories", entryTypeId: "entryTypes", bankAccountId: "bankAccounts", fromBankAccountId: "bankAccounts", toBankAccountId: "bankAccounts", itemClassId: "itemClasses", reasonCodeId: "reasonCodes", deferralCodeId: "deferralCodes", branchId: "branches", costCenterId: "costCenters", preferredSupplierId: "suppliers", splitFromId: "assets", assetId: "assets", classId: kind === "suppliers" ? "vendorClasses" : "customerClasses" };
-    if (REF[k]) return name(REF[k], v);
-    if (/AccountId$/.test(k) || k === "accountId" || k === "parentId" && kind === "accounts") return name("accounts", v);
-    if (k === "taxRateId") return name("taxRates", v);
-    if (k === "documentId" || k === "originalDocumentId") { const d = data.documents?.find((x: Row) => x.id === v); return d ? <button className="link-btn" onClick={() => onOpen("documents", d)}>{d.number}</button> : v; }
-    if (k === "jobId") { const j = (data.jobs || []).find((x: Row) => x.id === v) || (data.jobRefs || []).find((x: Row) => x.id === v); return j ? (data.jobs ? <button className="link-btn" onClick={() => onOpen("jobs", j)}>{j.number} {j.name}</button> : `${j.number} ${j.name}`) : `Job ${v}`; }
+    if (k === "month" && /^\d{4}-\d{2}$/.test(String(v))) return `${monthOf(company, v + "-15").code} · ${monthOf(company, v + "-15").name}`;
+    const to = linkOf(data, k, v, r, kind);
+    if (to) return to.kind === "users" || to.kind === "roles" ? to.text : <button className="link-btn" onClick={() => onOpen(to.kind, to.record)}>{to.text}</button>;
+    if (Array.isArray(v) && isPointer(k)) return v.map((x) => linkOf(data, k.replace(/s$/, ""), x, r, kind)?.text).filter(Boolean).join(", ") || "—";
+    if (kindOf(k, r, kind) || isPointer(k)) return "—";
     if (k === "costCategory") return (data.jobCostCategories || []).find((x: Row) => x.code === v)?.name || String(v).replace(/_/g, " ");
-    if (k === "orderId") { const o = data.orders?.find((x: Row) => x.id === v); return o ? <button className="link-btn" onClick={() => onOpen("orders", o)}>{o.number || o.id}</button> : v; }
-    if (["createdBy", "postedBy", "confirmedBy", "approvedBy", "completedBy"].includes(k)) return data.users?.find((u: Row) => u.id === v)?.fullName || `User ${v}`;
     if (/At$/.test(k)) return new Date(v).toLocaleString();
     if (typeof v === "object") return Array.isArray(v) ? v.join(", ") : "";
     return /^[A-Z_]+$/.test(String(v)) ? String(v).replace(/_/g, " ") : String(v);
@@ -133,7 +129,7 @@ export function RecordView({ kind, record: r, data, company, actions, onBack, on
   const LABELS: Row = { categoryId: kind === "assets" ? "Asset class" : "Category", code: kind === "assets" ? "Asset number" : "Code", date: kind === "assets" ? "Acquisition date" : "Date", depreciationStartDate: "Placed in service", salvageMinor: "Residual value", accumulatedMinor: "Accumulated depreciation", offsetAccountId: "Offset account", lastDepreciatedThrough: "Depreciated through", entryTypeId: "Entry type", bankAccountId: "Cash account", docType: "Type", partyId: ap ? "Supplier" : "Customer", warehouseId: "Store", taxInvoiceNumber: "Tax invoice No.", taxCreditNoteNumber: "Tax credit note No.", externalRef: ap ? "Supplier invoice No." : "Customer reference", currencyCode: "Currency", outstandingMinor: "Balance due", netMinor: "Net amount", taxMinor: "Tax", totalMinor: "Total", supplyDate: "Date of supply", jobId: "Project / job", costCategory: "Job cost category", cashAccountId: "Cash / bank account", unappliedMinor: "Prepayment", allocatedMinor: "Applied" };
   const keys = useMemo(() => {
     if (kind === "journals") return [] as string[];
-    const ks = Object.keys(r).filter((k) => !SKIP.has(k) && !k.startsWith("__") && !(typeof r[k] === "object" && r[k] !== null && !Array.isArray(r[k])) && !(Array.isArray(r[k]) && typeof r[k][0] === "object") && !(r[k] === null || r[k] === "") && !/_id$|^bank_ref_norm|Key$|Hash$/.test(k));
+    const ks = Object.keys(r).filter((k) => !SKIP.has(k) && !k.startsWith("__") && !(typeof r[k] === "object" && r[k] !== null && !Array.isArray(r[k])) && !(Array.isArray(r[k]) && typeof r[k][0] === "object") && !(r[k] === null || r[k] === "") && !/_id$|^bank_ref_norm|Key$|Hash$/.test(k) && !((kindOf(k, r, kind) || isPointer(k)) && !Array.isArray(r[k]) && !linkOf(data, k, r[k], r, kind)));
     const rank = (k: string) => (FIRST.includes(k) ? FIRST.indexOf(k) : MONEY_LAST.includes(k) ? 500 + MONEY_LAST.indexOf(k) : /At$|By$/.test(k) ? 900 : 100);
     return ks.sort((a, b) => rank(a) - rank(b));
   }, [r]);
@@ -169,7 +165,7 @@ export function RecordView({ kind, record: r, data, company, actions, onBack, on
         <button className="btn secondary back" onClick={onBack} aria-label="Back to list">‹</button>
         <div className="record-title">
           <small>{typeName}</small>
-          <h2>{r.number || r.batchNumber || r.code || r.name || `#${r.id}`}{r.status && <span className={"status-badge s-" + String(r.status).toLowerCase()}>{String(r.status).replace(/_/g, " ")}</span>}</h2>
+          <h2>{r.number || r.batchNumber || r.code || r.name || r.memo || r.reference || r.date || typeName}{r.status && <span className={"status-badge s-" + String(r.status).toLowerCase()}>{String(r.status).replace(/_/g, " ")}</span>}</h2>
           {party && <span className="record-party">{party.name}</span>}
         </div>
         <div className="record-toolbar-actions">
@@ -192,10 +188,10 @@ export function RecordView({ kind, record: r, data, company, actions, onBack, on
       {!printing && <>
         {kind === "journals" && <JournalSource id={r.id} company={company} onOpen={onOpen} />}
         <div className="record-summary">
-          {keys.map((k) => <div key={k}><small>{LABELS[k] || label(k.replace(/Minor$/, "").replace(/Id$/, ""))}</small><span>{show(k, r[k])}</span></div>)}
+          {keys.map((k) => <div key={k}><small>{LABELS[k] || fieldLabel(k)}</small><span>{show(k, r[k])}</span></div>)}
         </div>
         <div className="record-tabs" role="tablist">
-          {[["details", lines.length || r.allocations?.length ? "Details" : ""], ["related", related.length ? `Related (${related.length})` : ""], ["gl", glCount ? `GL entries (${glCount})` : ""], ["approval", approval ? "Approval" : ""], ["files", `Attachments${fileCount ? ` (${fileCount})` : ""}`]].filter(([, l]) => l).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>)}
+          {[["details", lines.length || r.allocations?.length ? "Details" : ""], ["related", related.length ? `Related (${related.length})` : ""], ["gl", glCount ? `GL entries (${glCount})` : ""], ["approval", approval ? "Approval" : ""], ["files", kind === "companies" ? "" : `Attachments${fileCount ? ` (${fileCount})` : ""}`], ["history", kind === "companies" ? "" : "History"]].filter(([, l]) => l).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>)}
         </div>
         {tab === "details" && lines.length > 0 && (
           <div className="table-scroll"><table className="data-table record-lines">
@@ -223,6 +219,7 @@ export function RecordView({ kind, record: r, data, company, actions, onBack, on
             <tbody>{r.allocations.map((a: Row) => { const d = data.documents?.find((x: Row) => x.id === a.documentId); return <tr key={a.documentId}><td>{d ? <button className="link-btn" onClick={() => onOpen("documents", d)}>{d.number}</button> : a.documentId}</td><td>{d?.taxInvoiceNumber || "—"}</td><td className="num">{money(a.amountMinor, cur)}</td></tr>; })}</tbody></table>
         )}
         {tab === "approval" && approval}
+        {tab === "history" && <RecordHistory kind={kind} id={r.id} company={company} />}
         {tab === "files" && <Attachments kind={kind} id={r.id} company={company} canWrite={canAttach} />}
         {tab === "related" && (
           <table className="data-table record-lines"><thead><tr><th>Type</th><th>Number</th><th>Date</th><th>Status</th><th>Detail</th></tr></thead>

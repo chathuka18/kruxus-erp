@@ -1,3 +1,4 @@
+import { MONTHS } from "./fiscal";
 export type Field = {
   key: string;
   title?: string;
@@ -9,6 +10,7 @@ export type Field = {
   valueKey?: string;
   optionsFrom?: string;
   feature?: string;
+  labels?: Record<string, string>;
 };
 const f = (key: string, type = "text", extra: Partial<Field> = {}): Field => ({
   key,
@@ -34,11 +36,6 @@ export const schemas: Record<string, Field[]> = {
     }),
     f("isCashAccount", "checkbox"),
     f("isActive", "checkbox"),
-  ],
-  periods: [
-    ...codeName,
-    f("startDate", "date", { required: true }),
-    f("endDate", "date", { required: true }),
   ],
   customers: [
     ...codeName,
@@ -77,7 +74,7 @@ export const schemas: Record<string, Field[]> = {
   warehouses: [...codeName, f("isActive", "checkbox")],
   taxRates: [
     ...codeName,
-    f("rateBasisPoints", "number", { required: true }),
+    f("rateBasisPoints", "percent", { required: true, title: "Rate %" }),
     f("pricingMode", "select", {
       options: ["EXCLUSIVE", "INCLUSIVE"],
       required: true,
@@ -188,18 +185,6 @@ export const schemas: Record<string, Field[]> = {
     f("usefulLifeMonths", "number", { required: true }),
     acct("offsetAccountId"),
   ],
-  approvalPolicies: [
-    ...codeName,
-    f("entityType", "select", {
-      options: ["DOCUMENT", "ORDER", "JOURNAL", "BANK", "RECONCILIATION"],
-      required: true,
-    }),
-    f("approverIds", "text", {
-      required: true,
-      hint: "Comma-separated user IDs in approval order. Creator/editor must be different.",
-    }),
-    f("isActive", "checkbox"),
-  ],
   pos: [
     f("partyId", "select", { lookup: "customers", required: true }),
     f("date", "date", { required: true }),
@@ -247,7 +232,7 @@ export const modules = [
     group: "Finance",
     items: [
       ["accounts", "Chart of accounts"],
-      ["periods", "Fiscal periods"],
+      ["periods", "Fiscal calendar"],
       ["journal", "Manual journals"],
       ["journals", "Posted journals (GL batches)"],
       ["gl-register", "GL transaction register"],
@@ -269,10 +254,10 @@ export const modules = [
   {
     group: "Administration",
     items: [
-      ["approvalPolicies", "Approval policies"],
       ["approvals", "Approval inbox"],
-      ["users", "Users and permissions"],
-      ["audit", "Audit history"],
+      ["users", "Users"],
+      ["audit", "Audit trail"],
+      ["audit-file", "Audit file"],
     ],
   },
 ];
@@ -297,10 +282,7 @@ schemas.deferrals = [
 schemas.rfqs = [
   f("name", "text", { required: true }),
   f("date", "date", { required: true }),
-  f("supplierIds", "text", {
-    required: true,
-    hint: "At least three invited supplier IDs, separated by commas.",
-  }),
+  f("supplierIds", "multi", { required: true, lookup: "suppliers", title: "Invited suppliers (at least three)" }),
   f("notes", "textarea"),
 ];
 schemas.supplierQuotes = [
@@ -405,14 +387,6 @@ schemas.posSales = [
   f("partyId", "select", { lookup: "customers", required: true }),
   f("date", "date", { required: true }),
 ];
-schemas.yearCloses = [
-  f("from", "date", { required: true }),
-  f("to", "date", { required: true }),
-  f("date", "date", {
-    required: true,
-    hint: "Closing entry posts to the next open fiscal period.",
-  }),
-];
 schemas.cheques = [
   f("kind", "select", { options: ["INCOMING", "OUTGOING"], required: true }),
   f("number", "text", { required: true }),
@@ -500,12 +474,12 @@ modules
   .find((g) => g.group === "Finance")!
   .items.push(
     ["budgets", "Account budgets"],
-    ["yearCloses", "Fiscal year closing"],
+    ["yearCloses", "Closed financial years"],
   );
 modules
   .find((g) => g.group === "Banking")!
   .items.push(
-    ["cheques", "Cheque register"],
+    ["cheques", "Cheque entries"],
     ["bank-import", "Import bank statement"],
     ["bank-auto-match", "Automatic bank matching"],
   );
@@ -536,13 +510,12 @@ for (const kind of ["adjustment", "transfer"])
 modules
   .find((g) => g.group === "Inventory")!
   .items.push(["stockTags", "Lot and serial stock"]);
+const CURRENCY_NAMES: Record<string, string> = Object.fromEntries("LKR Sri Lankan rupee|USD US dollar|EUR Euro|GBP Pound sterling|INR Indian rupee|AED UAE dirham|SGD Singapore dollar|JPY Japanese yen|CNY Chinese yuan|AUD Australian dollar|CAD Canadian dollar|NZD New Zealand dollar|CHF Swiss franc|MVR Maldivian rufiyaa|BDT Bangladeshi taka|PKR Pakistani rupee|NPR Nepalese rupee|MYR Malaysian ringgit|THB Thai baht|IDR Indonesian rupiah|PHP Philippine peso|VND Vietnamese dong|HKD Hong Kong dollar|KRW South Korean won|SAR Saudi riyal|QAR Qatari riyal|KWD Kuwaiti dinar|OMR Omani rial|BHD Bahraini dinar|ZAR South African rand|KES Kenyan shilling|TZS Tanzanian shilling|UGX Ugandan shilling|NGN Nigerian naira|GHS Ghanaian cedi|EGP Egyptian pound|SEK Swedish krona|NOK Norwegian krone|DKK Danish krone|PLN Polish zloty|TRY Turkish lira|BRL Brazilian real|MXN Mexican peso".split("|").map((x) => [x.slice(0, 3), `${x.slice(0, 3)} · ${x.slice(4)}`]));
 schemas.companies = [
   f("name", "text", { required: true }),
   f("setupMode", "select", { options: ["CLEAN", "STANDARD"], title: "Start with", hint: "CLEAN: empty company — you build the chart of accounts, stores, tax codes and roles. STANDARD: template chart and masters." }),
-  f("baseCurrency", "text", {
-    required: true,
-    hint: "Three-letter currency code. Immutable after creation.",
-  }),
+  f("baseCurrency", "select", { required: true, title: "Currency", options: Object.keys(CURRENCY_NAMES), labels: CURRENCY_NAMES }),
+  f("fiscalYearStart", "select", { required: true, title: "Financial year starts in", options: MONTHS.map((_, i) => String(i + 1)), labels: Object.fromEntries(MONTHS.map((m, i) => [String(i + 1), m])) }),
   f("address", "textarea"),
   f("phone"),
   f("taxNumber"),
@@ -594,7 +567,7 @@ schemas["action:expenses/reverse"] = actionSchemas["expenses/reverse"];
 modules
   .find((g) => g.group === "Administration")!
   .items.push(
-    ["companies", "Company settings"],
+    ["companies", "Companies"],
     ["master-import", "Master CSV import"],
     ["imports", "Import history"],
   );
@@ -816,11 +789,6 @@ schemas.orders.push(
 actionSchemas["expenses/void"] = [f("reason", "textarea", { required: true })];
 schemas["action:expenses/void"] = actionSchemas["expenses/void"];
 
-actionSchemas["bankLines/match"] = [
-  f("journalId", "select", { lookup: "journals", required: true }),
-  f("lineIndex", "number", { required: true }),
-];
-schemas["action:bankLines/match"] = actionSchemas["bankLines/match"];
 
 schemas.budgets.push(f("costCenterId", "select", { lookup: "costCenters" }));
 
@@ -1011,7 +979,6 @@ for (const [k, t] of [["inventoryAccountId", "Inventory GL account"], ["cogsAcco
 }
 for (const k of ["customers", "suppliers"]) { const fld = schemas[k].find((x) => x.key === "controlAccountId"); if (fld) { fld.title = k === "customers" ? "AR control account" : "AP control account"; fld.hint = "Blank = standard control account."; } }
 
-schemas.taxRates?.forEach((x) => { if (x.key === "rateBasisPoints") x.title = "Rate (basis points, 1800 = 18%)"; });
 views.boms = { resource: "boms", custom: "bom" };
 modules[0].items.push(["sequences", "Sequence numbering"], ["bank-rec", "Bank reconciliation"], ["boms", "Bills of materials"]);
 for (const g of modules) for (const it of g.items) {
@@ -1088,7 +1055,7 @@ schemas.assetCategories = [
   ...codeName,
   f("usefulLifeMonths", "number", { required: true, title: "Useful life (months)" }),
   f("depreciationMethod", "select", { options: ["STRAIGHT_LINE", "REDUCING_BALANCE"], required: true, title: "Depreciation method" }),
-  f("depreciationRateBasisPoints", "number", { title: "Reducing-balance rate (basis points)", hint: "2000 = 20% a year. Straight line ignores this." }),
+  f("depreciationRateBasisPoints", "percent", { title: "Reducing-balance rate % a year" }),
   f("depreciable", "checkbox", { title: "Depreciable (untick for land)" }),
   glSelect("assetAccountId", "Fixed asset (cost) account"),
   glSelect("accumulatedAccountId", "Accumulated depreciation account"),
@@ -1097,7 +1064,7 @@ schemas.assetCategories = [
   glSelect("accrualAccountId", "FA accrual (clearing) account", false, "Bills for asset purchases post here; Convert purchases to assets clears it."),
   f("taxUsefulLifeMonths", "number", { title: "Tax book: useful life (months)" }),
   f("taxMethod", "select", { options: ["STRAIGHT_LINE", "REDUCING_BALANCE"], title: "Tax book: method" }),
-  f("taxRateBasisPoints", "number", { title: "Tax book: rate (basis points)" }),
+  f("taxRateBasisPoints", "percent", { title: "Tax book: rate % a year" }),
   f("isActive", "checkbox"),
 ];
 schemas.assets = [
@@ -1110,7 +1077,7 @@ schemas.assets = [
   f("quantity", "number", { title: "Units", hint: "For racks, pallets etc. held as one asset; part of it can be split off later." }),
   f("usefulLifeMonths", "number", { title: "Useful life (months)", hint: "Blank: from the class." }),
   f("depreciationMethod", "select", { options: ["", "STRAIGHT_LINE", "REDUCING_BALANCE"], title: "Method (blank: class)" }),
-  f("depreciationRateBasisPoints", "number", { title: "Reducing-balance rate (basis points)" }),
+  f("depreciationRateBasisPoints", "percent", { title: "Reducing-balance rate % a year" }),
   f("offsetAccountId", "select", { lookup: "accounts", title: "Paid / accrued from (credit account)", hint: "Bank, AP clearing or opening-balance equity. Purchases billed to FA accrual: use Convert purchases to assets instead." }),
   f("branchId", "select", { lookup: "branches", title: "Branch" }),
   f("location", "text", { title: "Location" }),
@@ -1164,8 +1131,12 @@ const CASH_ACTIONS = /^(credits\/refund|advances\/refund|cheques\/|settlements\/
 for (const [key, fields] of Object.entries(actionSchemas))
   if (!CASH_ACTIONS.test(key)) actionSchemas[key] = fields.filter((x) => !["bankRef", "paymentMethod"].includes(x.key));
 for (const [key, fields] of Object.entries(actionSchemas)) schemas["action:" + key] = fields;
+for (const k of ["credits", "advances", "applications"]) schemas[`action:${k}/reverse`] = actionSchemas[`${k}/reverse`] = [f("date", "date", { required: true }), f("reason", "textarea", { required: true })];
+for (const k of ["reopen", "cancel"]) schemas[`action:productionBatches/${k}`] = actionSchemas[`productionBatches/${k}`] = [f("date", "date", { required: true }), f("reason", "textarea", { required: true })];
+schemas["action:faDepreciationRuns/reverse"] = actionSchemas["faDepreciationRuns/reverse"] = [f("reason", "textarea", { required: true })];
 // Screens
 Object.assign(views, {
+  "vat-returns": { resource: "vatReturns" }, "cheque-register": { resource: "bankAccounts" }, "ar-statement": { resource: "documents" }, "ap-statement": { resource: "documents" },
   "fa-depreciation": { resource: "assets" },
   "fa-convert": { resource: "assets" },
   "fa-reports": { resource: "assets" },
@@ -1198,6 +1169,10 @@ modules.push({
     ["ar-write-off", "Write off small balances (AR)"],
     ["arWriteOffs", "Balance write-offs (AR)"],
     ["ar-ageing", "AR ageing (brackets)"],
+    ["ar-statement", "Customer statement"],
+    ["ap-statement", "Supplier statement"],
+    ["vat-returns", "VAT returns"],
+    ["cheque-register", "Cheque register"],
     ["ap-ageing", "AP ageing (brackets)"],
     ["ar-balance-gl", "AR balance by GL account"],
     ["ap-balance-gl", "AP balance by GL account"],
@@ -1224,20 +1199,18 @@ modules.push({
   group: "Platform",
   items: [
     ["tenants", "Tenants (client databases)"],
-    ["users-access", "Company roles & access"],
-    ["roles", "Roles & access rights"],
+    ["roles", "Roles"],
     ["features", "Modules"],
     ["company-branding", "Branding"],
     ["account-mapping", "Account mapping"],
-    ["approvalMaps", "Approval maps"],
+    ["approvalMaps", "Approval flows"],
     ["my-approvals", "My approvals"],
     ["automationSchedules", "Automation schedules"],
   ],
 });
 for (const g of modules) for (const it of g.items) {
   if (it[0] === "approvals") it[1] = "Approval history";
-  if (it[0] === "approvalPolicies") it[1] = "Approval policies (legacy)";
-  if (it[0] === "users") it[1] = "User accounts";
+  if (it[0] === "users") it[1] = "Users";
 }
 
 // ---------------- Cheque printing and payment methods (2.1) ----------------
@@ -1265,7 +1238,7 @@ const pmSelect = () => f("paymentMethod", "select", { lookup: "paymentMethods", 
 for (const k of ["settlements", "foreign-settlement", "advances", "cashTransactions", "paymentPlans"]) if (schemas[k]) schemas[k] = schemas[k].map((x) => (x.key === "paymentMethod" ? pmSelect() : x));
 for (const k of Object.keys(actionSchemas)) actionSchemas[k] = actionSchemas[k].map((x) => (x.key === "paymentMethod" ? pmSelect() : x));
 for (const [key, fields] of Object.entries(actionSchemas)) schemas["action:" + key] = fields;
-modules.push({ group: "Cheques", items: [["chequeLayouts", "Cheque layouts"], ["cheques", "Cheque register"], ["chequePrints", "Cheque print log"]] });
+modules.push({ group: "Cheques", items: [["chequeLayouts", "Cheque layouts"], ["cheques", "Cheque entries"], ["chequePrints", "Cheque print log"]] });
 
 // ---------------- 2.2: bins inside warehouses, adjustment requests, SSCL ----------------
 schemas.bins = [
@@ -1301,14 +1274,27 @@ schemas.stockAdjustments = [
   f("tags", "textarea", { hint: "Serial or lot numbers: one per line as serial,1" }),
 ];
 schemas["sscl-accrual"] = [
-  f("month", "text", { required: true, hint: "YYYY-MM, e.g. 2026-12" }),
+  f("month", "period", { required: true, title: "Period" }),
   f("date", "date", { required: true, hint: "Journal date, normally the month end" }),
-  f("rateBasisPoints", "number", { title: "Rate in basis points", hint: "2.5% = 250. Confirm the current rate with your tax adviser." }),
+  f("rateBasisPoints", "percent", { title: "Rate %" }),
 ];
 schemas.binMoves = [f("date", "date"), f("itemId", "select", { lookup: "items" }), f("binId", "select", { lookup: "bins" }), f("tag", "text"), f("quantity4", "number"), f("reference", "text")];
-schemas.ssclAccruals = [f("month", "text"), f("rateBasisPoints", "number"), f("turnoverMinor", "money"), f("amountMinor", "money"), f("date", "date"), f("status", "text")];
+schemas.ssclAccruals = [f("month", "period", { title: "Period" }), f("rateBasisPoints", "percent", { title: "Rate %" }), f("turnoverMinor", "money"), f("amountMinor", "money"), f("date", "date"), f("status", "text")];
 modules.push({ group: "Bins & locations", items: [["bins", "Bins"], ["bin-stock", "Where is it? (bin & serial)"], ["bin-move", "Bin move / put-away"], ["binMoves", "Bin movement log"], ["stockAdjustments", "Adjustment requests"], ["sscl-accrual", "SSCL accrual"], ["ssclAccruals", "SSCL accruals"]] });
 actionSchemas["stockAdjustments/cancel"] = [f("reason", "textarea", { required: true })];
 schemas["action:stockAdjustments/cancel"] = actionSchemas["stockAdjustments/cancel"];
 schemas.grn.push(f("binId", "select", { lookup: "bins", title: "Put into bin (optional)", hint: "Blank = the warehouse's RECEIVING bin" }));
 schemas.fulfillments.push(f("binId", "select", { lookup: "bins", title: "Bin (optional)" }));
+
+// ---------------- 2.6: one Reference everywhere; reconciliation keeps to its own screen ----------------
+const REC_ONLY = ["payerPayeeReference", "chequeNumber", "draweeBankCode", "duplicateOverrideReason", "mandateNumber", "bankPayerNames"];
+const tidy = (fields: Field[]) => {
+  const own = fields.some((x) => x.key === "reference");
+  return fields.filter((x) => !REC_ONLY.includes(x.key) && !(x.key === "bankRef" && own)).map((x) => (x.key === "bankRef" ? { ...x, title: "Reference", required: false, hint: undefined } : x));
+};
+for (const k of Object.keys(schemas)) if (k !== "bankAccounts") schemas[k] = tidy(schemas[k]);
+for (const k of Object.keys(actionSchemas)) actionSchemas[k] = tidy(actionSchemas[k]);
+for (const g of modules) for (const it of g.items) { if (it[0] === "bank-recon") it[1] = "Detailed matching"; if (it[0] === "bankLines") it[1] = "Statement lines"; if (it[0] === "automationSchedules") it[1] = "Automations"; }
+modules.push({ group: "Automation", items: [["bank-tick", "Tick off by hand"], ["mailOutbox", "E-mails"]] });
+Object.assign(views, { "bank-tick": { resource: "bankAccounts" } } as Record<string, View>);
+schemas.journal.push(f("auditAdjustment", "checkbox", { title: "Audit adjustment" }));

@@ -1,6 +1,9 @@
 // KRUXUS 1.6 transaction screens: receipts/payments with allocation and prepayments,
 // credit/prepayment applications, bill from GRN, production batches, GIN dispatch,
 // control settings and the month-end close checklist.
+import { PeriodMonth } from "./Fiscal";
+import { confirmAsk } from "./ask";
+import { Sel } from "./Lookup";
 import React, { useEffect, useMemo, useState } from "react";
 import { api, day, minor, money, Row } from "./client";
 
@@ -38,7 +41,7 @@ export function SettlementForm({ data, company, perform, onDone, onCancel, prese
   const kind = (preset?.kind || "AR_RECEIPT") as string, ar = kind === "AR_RECEIPT";
   const parties: Row[] = (data[ar ? "customers" : "suppliers"] || []).filter((p: Row) => p.isActive !== false);
   const cashAccounts: Row[] = (data.accounts || []).filter((a: Row) => a.isCashAccount && a.isActive !== false).sort((a: Row, b: Row) => String(a.code).localeCompare(String(b.code), undefined, { numeric: true }));
-  const [v, setV] = useState<Row>({ partyId: preset?.partyId || "", date: day(), cashAccountId: cashAccounts[0]?.id || "", paymentMethod: ar ? "CASH" : "TRANSFER", amount: "", bankRef: "", chequeNumber: "", draweeBankCode: "", reference: "", memo: "", withholding: "", withholdingAccountId: "" });
+  const [v, setV] = useState<Row>({ partyId: preset?.partyId || "", date: day(), cashAccountId: cashAccounts[0]?.id || "", paymentMethod: ar ? "CASH" : "TRANSFER", amount: "", reference: "", memo: "", withholding: "", withholdingAccountId: "" });
   const [alloc, setAlloc] = useState<Row>({});
   const [moreOpts, setMoreOpts] = useState(false);
   const { busy, error, run } = useSubmit(onDone);
@@ -46,8 +49,6 @@ export function SettlementForm({ data, company, perform, onDone, onCancel, prese
   const credits = (data.credits || []).filter((c: Row) => c.kind === (ar ? "AR_CREDIT" : "AP_CREDIT") && c.partyId === Number(v.partyId) && c.availableMinor > 0);
   const advances = (data.advances || []).filter((c: Row) => c.kind === (ar ? "AR_ADVANCE" : "AP_ADVANCE") && c.partyId === Number(v.partyId) && c.availableMinor > 0 && c.status !== "REVERSED");
   const bank = (data.bankAccounts || []).find((b: Row) => b.glAccountId === Number(v.cashAccountId));
-  const generated = !ar && (["TRANSFER", "CHEQUE", "DIRECT_DEBIT"].includes(v.paymentMethod)) || v.paymentMethod === "DIRECT_DEBIT";
-  const needsRef = !!bank && !generated && !(ar && v.paymentMethod === "CHEQUE");
   const allocated = Object.values(alloc).reduce((n: number, x: any) => n + (Number(x) > 0 ? Math.round(Number(x) * 100) : 0), 0);
   const received = v.amount === "" ? allocated : Math.round(Number(v.amount) * 100);
   const unapplied = received - allocated;
@@ -69,8 +70,6 @@ export function SettlementForm({ data, company, perform, onDone, onCancel, prese
         amountMinor: received, reference: v.reference, memo: v.memo, ...(v.number ? { number: v.number } : {}),
         allocations: Object.entries(alloc).filter(([, x]) => Number(x) > 0).map(([id, x]) => ({ documentId: Number(id), amountMinor: minor(x) })),
       };
-      if (needsRef || (ar && v.paymentMethod === "CHEQUE")) body.bankRef = v.bankRef;
-      if (ar && v.paymentMethod === "CHEQUE") { body.chequeNumber = v.chequeNumber; body.draweeBankCode = v.draweeBankCode; }
       if (Number(v.withholding) > 0) { body.withholdingMinor = minor(v.withholding); body.withholdingAccountId = Number(v.withholdingAccountId); }
       return perform("/data/settlements", body);
     });
@@ -81,16 +80,16 @@ export function SettlementForm({ data, company, perform, onDone, onCancel, prese
       <fieldset disabled={busy}>
         <div className="editor-grid">
           <Field label={ar ? "Customer" : "Supplier"}>
-            <select aria-label="Party" required value={v.partyId} onChange={(e) => { setV({ ...v, partyId: e.target.value }); setAlloc({}); }}>
+            <Sel kind={ar ? "customers" : "suppliers"} aria-label="Party" required value={v.partyId} onChange={(e) => { setV({ ...v, partyId: e.target.value }); setAlloc({}); }}>
               <option value="">Choose…</option>
               {parties.map((p) => <option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
-            </select>
+            </Sel>
           </Field>
           <Field label="Date"><input type="date" required value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
           <Field label={ar ? "Deposit to (cash / bank)" : "Pay from (cash / bank)"}>
-            <select aria-label="Cash account" required value={v.cashAccountId} onChange={(e) => setV({ ...v, cashAccountId: e.target.value })}>
+            <Sel kind="bankAccounts" aria-label="Cash account" required value={v.cashAccountId} onChange={(e) => setV({ ...v, cashAccountId: e.target.value })}>
               {cashAccounts.map((a) => { const b = (data.bankAccounts || []).find((x: Row) => x.glAccountId === a.id); return <option key={a.id} value={a.id}>{a.code} — {b ? `${b.name} (bank)` : a.name}</option>; })}
-            </select>
+            </Sel>
           </Field>
           <Field label="Payment method">
             <select aria-label="Payment method" value={v.paymentMethod} onChange={(e) => setV({ ...v, paymentMethod: e.target.value })}>
@@ -100,18 +99,13 @@ export function SettlementForm({ data, company, perform, onDone, onCancel, prese
           <Field label={ar ? "Amount received" : "Amount paid"}>
             <input aria-label="Amount" type="number" min="0" step="0.01" value={v.amount} onChange={(e) => setV({ ...v, amount: e.target.value })} />
           </Field>
-          {needsRef && <Field label="Bank reference"><input aria-label="Bank reference" required value={v.bankRef} onChange={(e) => setV({ ...v, bankRef: e.target.value })} /></Field>}
-          {ar && v.paymentMethod === "CHEQUE" && <>
-            <Field label="Cheque number (6 digits)"><input aria-label="Cheque number" required pattern="\d{6}" value={v.chequeNumber} onChange={(e) => setV({ ...v, chequeNumber: e.target.value })} /></Field>
-            <Field label="Drawee bank code"><input aria-label="Drawee bank code" required value={v.draweeBankCode} onChange={(e) => setV({ ...v, draweeBankCode: e.target.value.toUpperCase() })} /></Field>
-          </>}
+          {!(!ar && v.paymentMethod === "CHEQUE") && <Field label="Reference"><input aria-label="Reference" maxLength={35} required={ar && v.paymentMethod === "CHEQUE"} placeholder={ar && v.paymentMethod === "CHEQUE" ? "Cheque number" : ""} value={v.reference} onChange={(e) => setV({ ...v, reference: e.target.value })} /></Field>}
           {preset?.__manual && <Field label="Document number"><input aria-label="Document number" required value={v.number || ""} onChange={(e) => setV({ ...v, number: e.target.value })} /></Field>}
-          {!moreOpts && <button type="button" className="link-btn more-toggle" onClick={() => setMoreOpts(true)}>+ Reference, memo, withholding tax</button>}
+          {!moreOpts && <button type="button" className="link-btn more-toggle" onClick={() => setMoreOpts(true)}>+ Memo, withholding tax</button>}
           {moreOpts && <>
-          <Field label="Reference"><input aria-label="Reference" value={v.reference} onChange={(e) => setV({ ...v, reference: e.target.value })} /></Field>
           <Field label="Memo"><input aria-label="Memo" value={v.memo} onChange={(e) => setV({ ...v, memo: e.target.value })} /></Field>
           <Field label="Withholding tax"><input aria-label="Withholding" type="number" min="0" step="0.01" value={v.withholding} onChange={(e) => setV({ ...v, withholding: e.target.value })} /></Field>
-          {Number(v.withholding) > 0 && <Field label="Withholding account"><select aria-label="Withholding account" required value={v.withholdingAccountId} onChange={(e) => setV({ ...v, withholdingAccountId: e.target.value })}><option value="">Choose…</option>{(data.accounts || []).filter((a: Row) => a.accountType === (ar ? "ASSET" : "LIABILITY")).map((a: Row) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></Field>}
+          {Number(v.withholding) > 0 && <Field label="Withholding account"><Sel kind="accounts" aria-label="Withholding account" required value={v.withholdingAccountId} onChange={(e) => setV({ ...v, withholdingAccountId: e.target.value })}><option value="">Choose…</option>{(data.accounts || []).filter((a: Row) => a.accountType === (ar ? "ASSET" : "LIABILITY")).map((a: Row) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</Sel></Field>}
           </>}
         </div>
         <div className="alloc-head">
@@ -190,7 +184,7 @@ export function ApplyForm({ data, company, perform, onDone, onCancel, preset }: 
       <Header title={ar ? "Apply credit memos and prepayments (AR)" : "Apply debit memos and prepayments (AP)"} onCancel={onCancel} />
       <fieldset disabled={busy}>
         <div className="editor-grid">
-          <Field label={ar ? "Customer" : "Supplier"}><select aria-label="Party" required value={partyId} onChange={(e) => { setPartyId(e.target.value); setLines([]); }}><option value="">Choose…</option>{parties.map((p) => <option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}</select></Field>
+          <Field label={ar ? "Customer" : "Supplier"}><Sel kind={ar ? "customers" : "suppliers"} aria-label="Party" required value={partyId} onChange={(e) => { setPartyId(e.target.value); setLines([]); }}><option value="">Choose…</option>{parties.map((p) => <option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}</Sel></Field>
           <Field label="Application date"><input type="date" required value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         </div>
         <div className="two-col">
@@ -202,7 +196,7 @@ export function ApplyForm({ data, company, perform, onDone, onCancel, preset }: 
           {lines.map((l, i) => (
             <tr key={i}>
               <td><select aria-label={`Source ${i + 1}`} value={l.source} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, source: e.target.value } : x)))}>{sources.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select></td>
-              <td><select aria-label={`Document ${i + 1}`} value={l.documentId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, documentId: e.target.value } : x)))}>{docs.map((d) => <option key={d.id} value={d.id}>{d.number}</option>)}</select></td>
+              <td><Sel kind="documents" aria-label={`Document ${i + 1}`} value={l.documentId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, documentId: e.target.value } : x)))}>{docs.map((d) => <option key={d.id} value={d.id}>{d.number}</option>)}</Sel></td>
               <td className="num"><input aria-label={`Amount ${i + 1}`} type="number" min="0" step="0.01" value={l.amount} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, amount: e.target.value } : x)))} /></td>
               <td><button type="button" className="link-btn" onClick={() => setLines(lines.filter((_, n) => n !== i))}>Remove</button></td>
             </tr>
@@ -233,7 +227,7 @@ export function BillFromGrnForm({ data, company, perform, onDone, onCancel, pres
       <Header title="Supplier bill from GRN" onCancel={onCancel} />
       <fieldset disabled={busy}>
         <div className="editor-grid">
-          <Field label="Supplier"><select aria-label="Supplier" required value={partyId} onChange={(e) => { setPartyId(e.target.value); setPicked([]); }}><option value="">Choose…</option>{[...new Set(grns.map((g) => g.partyId))].map((id) => { const s = (data.suppliers || []).find((x: Row) => x.id === id); return <option key={id} value={id}>{s?.code} — {s?.name}</option>; })}</select></Field>
+          <Field label="Supplier"><Sel kind="suppliers" aria-label="Supplier" required value={partyId} onChange={(e) => { setPartyId(e.target.value); setPicked([]); }}><option value="">Choose…</option>{[...new Set(grns.map((g) => g.partyId))].map((id) => { const s = (data.suppliers || []).find((x: Row) => x.id === id); return <option key={id} value={id}>{s?.code} — {s?.name}</option>; })}</Sel></Field>
           <Field label="Supplier invoice number"><input aria-label="Supplier invoice number" required value={v.externalRef} onChange={(e) => setV({ ...v, externalRef: e.target.value })} /></Field>
           <Field label="Supplier invoice date"><input type="date" required value={v.supplierInvoiceDate} onChange={(e) => setV({ ...v, supplierInvoiceDate: e.target.value })} /></Field>
           <Field label="Posting date"><input type="date" required value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
@@ -279,8 +273,8 @@ export function BatchForm({ data, company, perform, onDone, onCancel }: Props) {
       <fieldset disabled={busy}>
         <div className="editor-grid">
           <Field label="Date"><input type="date" required value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
-          {boms.length > 0 && <Field label="Bill of materials"><select aria-label="Bill of materials" value={v.bomId || ""} onChange={(e) => loadBom(e.target.value)}><option value="">None</option>{boms.map((b: Row) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</select></Field>}
-          <Field label="Item to produce"><select aria-label="Finished good" required value={v.fgItemId} onChange={(e) => setV({ ...v, fgItemId: e.target.value })}><option value="">Choose…</option>{fgs.map((i: Row) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}</select></Field>
+          {boms.length > 0 && <Field label="Bill of materials"><Sel kind="boms" aria-label="Bill of materials" value={v.bomId || ""} onChange={(e) => loadBom(e.target.value)}><option value="">None</option>{boms.map((b: Row) => <option key={b.id} value={b.id}>{b.code} — {b.name}</option>)}</Sel></Field>}
+          <Field label="Item to produce"><Sel kind="items" aria-label="Finished good" required value={v.fgItemId} onChange={(e) => setV({ ...v, fgItemId: e.target.value })}><option value="">Choose…</option>{fgs.map((i: Row) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}</Sel></Field>
           <Field label="Planned quantity"><input type="number" min="0" value={v.plannedPacks} onChange={(e) => { setV({ ...v, plannedPacks: e.target.value }); if (v.bomId) loadBom(v.bomId, e.target.value); }} /></Field>
           <Field label="Notes"><input value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} /></Field>
         </div>
@@ -288,8 +282,8 @@ export function BatchForm({ data, company, perform, onDone, onCancel }: Props) {
         <table className="data-table"><thead><tr><th>Item</th><th>From store</th><th className="num">Quantity</th><th>UOM</th><th className="num">On hand</th><th /></tr></thead><tbody>
           {lines.map((l, i) => { const it = rms.find((x: Row) => x.id === Number(l.itemId)); return (
             <tr key={i}>
-              <td><select aria-label={`Raw material ${i + 1}`} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{rms.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></td>
-              <td><select aria-label={`Store ${i + 1}`} value={l.warehouseId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, warehouseId: e.target.value } : x)))}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code}</option>)}</select></td>
+              <td><Sel kind="items" aria-label={`Raw material ${i + 1}`} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{rms.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</Sel></td>
+              <td><Sel kind="warehouses" aria-label={`Store ${i + 1}`} value={l.warehouseId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, warehouseId: e.target.value } : x)))}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code}</option>)}</Sel></td>
               <td className="num"><input aria-label={`Quantity ${i + 1}`} type="number" min="0" step="0.0001" value={l.quantity} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, quantity: e.target.value } : x)))} /></td>
               <td>{it?.unitOfMeasure}</td><td className="num">{l.itemId ? onHand(data, l.itemId, l.warehouseId) : ""}</td>
               <td><button type="button" className="link-btn" onClick={() => setLines(lines.filter((_, n) => n !== i))}>Remove</button></td>
@@ -329,7 +323,7 @@ export function BatchComplete({ data, company, perform, onDone, onCancel, preset
           <Field label={`Quantity produced (${fg.unitOfMeasure || ""})`}><input aria-label="Packs produced" type="number" min="0" step="0.0001" required value={v.packsProduced} onChange={(e) => setV({ ...v, packsProduced: e.target.value })} /></Field>
           <Field label="Scrap / wastage (kg, optional)"><input aria-label="Wastage kg" type="number" min="0" step="0.001" value={v.wastageKg} onChange={(e) => setV({ ...v, wastageKg: e.target.value })} /></Field>
           <Field label={`Labour & overhead (${cur(company)}, optional)`}><input aria-label="Labour and overhead" type="number" min="0" step="0.01" value={v.conversion} onChange={(e) => setV({ ...v, conversion: e.target.value })} /></Field>
-          <Field label="Finished goods store"><select aria-label="Output store" value={v.outputWarehouseId} onChange={(e) => setV({ ...v, outputWarehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></Field>
+          <Field label="Finished goods store"><Sel kind="warehouses" aria-label="Output store" value={v.outputWarehouseId} onChange={(e) => setV({ ...v, outputWarehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</Sel></Field>
           <Field label="Expiry date" hint={fg.shelfLifeDays ? `Blank = completion date + ${fg.shelfLifeDays} days` : "Optional"}><input type="date" value={v.expiryDate} onChange={(e) => setV({ ...v, expiryDate: e.target.value })} /></Field>
         </div>
         <div className="batch-check">
@@ -345,8 +339,8 @@ export function BatchComplete({ data, company, perform, onDone, onCancel, preset
         <table className="data-table"><thead><tr><th>Item</th><th>Store</th><th className="num">Quantity</th><th /></tr></thead><tbody>
           {lines.map((l, i) => (
             <tr key={i}>
-              <td><select aria-label={`Packing item ${i + 1}`} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{packing.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></td>
-              <td><select aria-label={`Packing store ${i + 1}`} value={l.warehouseId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, warehouseId: e.target.value } : x)))}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code}</option>)}</select></td>
+              <td><Sel kind="items" aria-label={`Packing item ${i + 1}`} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{packing.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</Sel></td>
+              <td><Sel kind="warehouses" aria-label={`Packing store ${i + 1}`} value={l.warehouseId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, warehouseId: e.target.value } : x)))}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code}</option>)}</Sel></td>
               <td className="num"><input aria-label={`Packing quantity ${i + 1}`} type="number" min="0" value={l.quantity} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, quantity: e.target.value } : x)))} /></td>
               <td><button type="button" className="link-btn" onClick={() => setLines(lines.filter((_, n) => n !== i))}>Remove</button></td>
             </tr>
@@ -376,9 +370,9 @@ export function DispatchForm({ data, company, perform, onDone, onCancel, preset 
       <Header title="Goods issue note (GIN)" onCancel={onCancel} />
       <fieldset disabled={busy}>
         <div className="editor-grid">
-          <Field label="Sales invoice"><select aria-label="Sales invoice" required value={documentId} onChange={(e) => setDocumentId(e.target.value)}><option value="">Choose…</option>{invoices.map((d) => <option key={d.id} value={d.id}>{d.number} — {(data.customers || []).find((c: Row) => c.id === d.partyId)?.name} ({d.dispatchStatus})</option>)}</select></Field>
+          <Field label="Sales invoice"><Sel kind="customers" aria-label="Sales invoice" required value={documentId} onChange={(e) => setDocumentId(e.target.value)}><option value="">Choose…</option>{invoices.map((d) => <option key={d.id} value={d.id}>{d.number} — {(data.customers || []).find((c: Row) => c.id === d.partyId)?.name} ({d.dispatchStatus})</option>)}</Sel></Field>
           <Field label="GIN date"><input type="date" required value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
-          <Field label="Issue from store"><select aria-label="Store" value={v.warehouseId} onChange={(e) => setV({ ...v, warehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></Field>
+          <Field label="Issue from store"><Sel kind="warehouses" aria-label="Store" value={v.warehouseId} onChange={(e) => setV({ ...v, warehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</Sel></Field>
           <Field label="Vehicle / driver"><input value={v.vehicle} onChange={(e) => setV({ ...v, vehicle: e.target.value })} /></Field>
           <Field label="Notes"><input value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} /></Field>
         </div>
@@ -446,8 +440,8 @@ export function ControlSettings({ data, company, perform, isAdmin }: { data: Row
       <section className="card editor">
         <h3>Currency, tax & documents</h3>
         <div className="editor-grid">
-          <Field label="Default currency"><select value={v.defaultCurrency} onChange={(e) => setV({ ...v, defaultCurrency: e.target.value })}>{(data.currencies || []).map((c: Row) => <option key={c.id} value={c.code}>{c.code} — {c.name}</option>)}</select></Field>
-          <Field label="Default tax"><select value={v.defaultTaxRateId} onChange={(e) => setV({ ...v, defaultTaxRateId: e.target.value })}><option value="">None</option>{(data.taxRates || []).map((t: Row) => <option key={t.id} value={t.id}>{t.code} — {t.name}</option>)}</select></Field>
+          <Field label="Default currency"><Sel kind="currencies" value={v.defaultCurrency} onChange={(e) => setV({ ...v, defaultCurrency: e.target.value })}>{(data.currencies || []).map((c: Row) => <option key={c.id} value={c.code}>{c.code} — {c.name}</option>)}</Sel></Field>
+          <Field label="Default tax"><Sel kind="taxRates" value={v.defaultTaxRateId} onChange={(e) => setV({ ...v, defaultTaxRateId: e.target.value })}><option value="">None</option>{(data.taxRates || []).map((t: Row) => <option key={t.id} value={t.id}>{t.code} — {t.name}</option>)}</Sel></Field>
           <Field label="Place of supply (printed)"><input value={v.placeOfSupply} onChange={(e) => setV({ ...v, placeOfSupply: e.target.value })} /></Field>
           <Field label="Invoice footer"><input value={v.invoiceFooter} onChange={(e) => setV({ ...v, invoiceFooter: e.target.value })} /></Field>
         </div>
@@ -546,7 +540,7 @@ export function BankRec({ data, company, perform }: { data: Row; company: Row; p
   return (
     <div className="bankrec">
       <div className="card bankrec-head">
-        <label>Bank / cash account<select aria-label="Bank account" value={accountId} onChange={(e) => { setAccountId(e.target.value); setBalance(""); }}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {bankName(a) || a.name}</option>)}</select></label>
+        <label>Bank / cash account<Sel kind="accounts" aria-label="Bank account" value={accountId} onChange={(e) => { setAccountId(e.target.value); setBalance(""); }}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {bankName(a) || a.name}</option>)}</Sel></label>
         <label>Statement date<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <label>Statement closing balance<input aria-label="Statement balance" type="number" step="0.01" value={balance} onChange={(e) => setBalance(e.target.value)} /></label>
         <label>Find<input aria-label="Find transactions" value={find} onChange={(e) => setFind(e.target.value)} /></label>
@@ -599,7 +593,7 @@ export function MonthEnd({ data, company, perform }: { data: Row; company: Row; 
   const period = r?.period && (data.periods || []).find((p: Row) => p.id === r.period.id);
   return (
     <div>
-      <div className="card record-toolbar"><label>Month<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label><button className="btn secondary" onClick={load}>Re-run checks</button></div>
+      <div className="card record-toolbar"><PeriodMonth company={company} value={month} onChange={(m) => m && setMonth(m)} /><button className="btn secondary" onClick={load}>Re-run checks</button></div>
       {error && <p className="error">{error}</p>}
       {r && <>
         <div className="checklist">
@@ -614,8 +608,8 @@ export function MonthEnd({ data, company, perform }: { data: Row; company: Row; 
         </div>
         <div className="card">
           <h3>Lock the period</h3>
-          <p>{period ? `Fiscal period ${period.code} is ${period.status}.` : "No fiscal period covers this month. Create it under Fiscal periods."} {r.ready ? "All checks passed." : "Resolve the items above before closing; once closed, back-dated postings are blocked."}</p>
-          {period?.status === "OPEN" && <button className="btn" onClick={async () => { if (!r.ready && !window.confirm("Some checks still need review. Close the period anyway?")) return; try { await perform(`/actions/periods/${period.id}/close`, {}); load(); } catch (e: any) { setError(e.message); } }}>Close period {period.code}</button>}
+          <p>{period ? `Fiscal period ${period.code} is ${period.status}.` : "No fiscal period covers this month."} {r.ready ? "All checks passed." : "Resolve the items above before closing; once closed, back-dated postings are blocked."}</p>
+          {period?.status === "OPEN" && <button className="btn" onClick={async () => { if (!r.ready && !(await confirmAsk("Close the period?", "Some checks still need review.", "Close period"))) return; try { await perform(`/actions/periods/${period.id}/close`, {}); load(); } catch (e: any) { setError(e.message); } }}>Close period {period.code}</button>}
         </div>
       </>}
     </div>
@@ -638,7 +632,7 @@ export function SoInvoiceForm({ data, company, perform, onDone, onCancel, preset
         <div className="editor-grid">
           <Field label="Customer"><input readOnly value={party ? `${party.code} — ${party.name}` : ""} /></Field>
           <Field label="Invoice date"><input type="date" required value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
-          <Field label="Store"><select value={v.warehouseId} onChange={(e) => setV({ ...v, warehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></Field>
+          <Field label="Store"><Sel kind="warehouses" value={v.warehouseId} onChange={(e) => setV({ ...v, warehouseId: e.target.value })}>{(data.warehouses || []).map((w: Row) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</Sel></Field>
           {preset?.__manual && <Field label="Invoice number"><input required value={v.number} onChange={(e) => setV({ ...v, number: e.target.value })} /></Field>}
           <label className="check"><input type="checkbox" checked={v.post} onChange={(e) => setV({ ...v, post: e.target.checked })} /><span>Post the invoice now</span></label>
         </div>
@@ -669,7 +663,7 @@ export function BomForm({ data, company, perform, onDone, onCancel, preset }: Pr
       <Header title={old ? `Edit BOM ${old.code}` : "New bill of materials"} onCancel={onCancel} />
       <fieldset disabled={busy}>
         <div className="editor-grid">
-          <Field label="Item produced"><select required value={v.itemId} onChange={(e) => setV({ ...v, itemId: e.target.value })}><option value="">Choose…</option>{items.map((i: Row) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}</select></Field>
+          <Field label="Item produced"><Sel kind="items" required value={v.itemId} onChange={(e) => setV({ ...v, itemId: e.target.value })}><option value="">Choose…</option>{items.map((i: Row) => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}</Sel></Field>
           <Field label="BOM code"><input value={v.code} placeholder="Defaults to item code" onChange={(e) => setV({ ...v, code: e.target.value })} /></Field>
           <Field label="Name"><input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
           <Field label="Output quantity per batch"><input type="number" min="0" step="0.0001" required value={v.outputQuantity} onChange={(e) => setV({ ...v, outputQuantity: e.target.value })} /></Field>
@@ -677,7 +671,7 @@ export function BomForm({ data, company, perform, onDone, onCancel, preset }: Pr
         <table className="data-table"><thead><tr><th>Component</th><th className="num">Quantity</th><th>UOM</th><th>Used at</th><th /></tr></thead><tbody>
           {lines.map((l, i) => { const it = items.find((x: Row) => x.id === Number(l.itemId)); return (
             <tr key={i}>
-              <td><select aria-label={`Component ${i + 1}`} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{items.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></td>
+              <td><Sel kind="items" aria-label={`Component ${i + 1}`} value={l.itemId} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, itemId: e.target.value } : x)))}><option value="">Choose…</option>{items.map((x: Row) => <option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</Sel></td>
               <td className="num"><input aria-label={`Component quantity ${i + 1}`} type="number" min="0" step="0.0001" value={l.quantity} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, quantity: e.target.value } : x)))} /></td>
               <td>{it?.unitOfMeasure}</td>
               <td><select value={l.stage} onChange={(e) => setLines(lines.map((x, n) => (n === i ? { ...x, stage: e.target.value } : x)))}><option value="ISSUE">Material issue</option><option value="COMPLETION">Completion (packaging)</option></select></td>

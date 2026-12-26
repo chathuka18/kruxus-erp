@@ -1,10 +1,16 @@
+import { startOf, companyOf } from "./fiscal.js";
+import { erpDataset, signedDocuments, signedCredits } from "./analytics.js";
+import * as amap from "./accounts-map.js";
+import { openItems } from "./subledger.js";
+import { localDay } from "./values.js";
 // 2.4 segment dashboards: every workspace opens on live figures built from the
 // ledger and the sub-ledgers – KPIs with a 12-month spark line, ageing, trends,
 // top lists, recent activity and the exceptions that need someone's attention.
 
 const DAY = 864e5;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 const addDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * DAY).toISOString().slice(0, 10);
+const yearAgo = (v) => { const d = new Date(v + "T00:00:00Z"); d.setUTCFullYear(d.getUTCFullYear() - 1); return d.toISOString().slice(0, 10); };
 const daysBetween = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / DAY);
 const sum = (rows, f) => rows.reduce((n, r) => n + (typeof f === "function" ? f(r) : r[f] || 0), 0);
 function months(n = 12) {
@@ -34,7 +40,8 @@ const MODULE = {
 };
 
 async function gl(s) {
-  const [journals, accounts] = await Promise.all([s.all("journals"), s.all("accounts")]);
+  // figures are as at today: post-dated entries wait for their date
+  const t = today(), [all, accounts] = await Promise.all([s.all("journals"), s.all("accounts")]), journals = all.filter((j) => j.entryDate <= t);
   const A = new Map(accounts.map((a) => [a.id, a]));
   const lines = [];
   for (const j of journals) for (const l of j.lines || []) lines.push({ ...l, date: j.entryDate, journal: j, account: A.get(l.accountId) });
@@ -43,17 +50,30 @@ async function gl(s) {
 const recentDocs = (rows, party, table, n = 8) => rows.slice().sort((a, b) => (b.date + String(b.id).padStart(8, "0")).localeCompare(a.date + String(a.id).padStart(8, "0"))).slice(0, n)
   .map((r) => ({ table, id: r.id, number: r.number || r.code || `#${r.id}`, date: r.date, party: party?.get(r.partyId)?.name || "", amountMinor: r.totalMinor ?? r.costMinor ?? 0, status: r.status || "" }));
 
+// Invoices, credit memos and reversals of one side as signed movements, each on its own date,
+// so the dashboards agree with the ledger.
+function movements(docs, credits, ar) {
+  const byId = new Map(docs.map((d) => [d.id, d])), all = ["0000-01-01", "9999-12-31"], out = [];
+  const row = (d, sign, date, lines, net, total) => out.push({ partyId: d.partyId, date, netMinor: sign * net, totalMinor: sign * total, lines: lines.map((l) => ({ itemId: l.itemId, netMinor: sign * (l.netMinor || 0) })) });
+  for (const { doc: d, sign, date } of signedDocuments(docs, ...all))
+    if (d.kind === (ar ? "AR_INVOICE" : "AP_BILL")) row(d, sign, date, d.lines || [], d.netMinor || 0, d.totalMinor || 0);
+  for (const { credit: c, sign, date } of signedCredits(credits.filter((c) => c.kind === (ar ? "AR_CREDIT" : "AP_CREDIT")), ...all)) {
+    const src = byId.get(c.documentId);
+    row(c, sign, date, (c.lines || []).map((l) => ({ ...l, itemId: src?.lines?.[l.lineIndex]?.itemId })), c.netMinor ?? sum(c.lines || [], "netMinor"), c.totalMinor || 0);
+  }
+  return out;
+}
 async function receivables(s, side) {
   const ar = side === "AR", t = today(), ms = months();
   const [docs, settlements, parties, credits] = await Promise.all([s.all("documents"), s.all("settlements"), s.all(ar ? "customers" : "suppliers"), s.all("credits")]);
   const P = new Map(parties.map((p) => [p.id, p]));
   const kind = ar ? "AR_INVOICE" : "AP_BILL";
-  const posted = docs.filter((d) => d.kind === kind && ["POSTED", "PAID", "PARTIAL"].includes(d.status) || (d.kind === kind && d.journalId));
-  const open = posted.filter((d) => (d.outstandingMinor || 0) > 0);
+  const posted = docs.filter((d) => d.kind === kind && d.journalId && d.status !== "REVERSED"), moved = movements(docs, credits, ar);
+  const open = (await openItems(s, side, t)).documents.filter((d) => d.outstandingMinor > 0);
   const outstanding = sum(open, "outstandingMinor"), overdue = sum(open.filter((d) => (d.dueDate || d.date) < t), "outstandingMinor");
   const pays = settlements.filter((x) => x.kind === (ar ? "AR_RECEIPT" : "AP_PAYMENT") && x.status !== "VOID" && x.status !== "REVERSED");
-  const billed = byMonth(posted, "date", "totalMinor", ms), paid = byMonth(pays, "date", "totalMinor", ms);
-  const last90 = sum(posted.filter((d) => d.date > addDays(t, -90)), "totalMinor");
+  const billed = byMonth(moved, "date", "totalMinor", ms), paid = byMonth(pays, "date", "totalMinor", ms);
+  const last90 = sum(moved.filter((d) => d.date > addDays(t, -90)), "totalMinor");
   const dso = last90 ? Math.round((outstanding / last90) * 90) : null;
   const byParty = new Map();
   for (const d of open) { const p = P.get(d.partyId); const x = byParty.get(d.partyId) || { label: p ? `${p.code} · ${p.name}` : `#${d.partyId}`, value: 0, overdue: 0, count: 0, table: ar ? "customers" : "suppliers", id: d.partyId }; x.value += d.outstandingMinor; x.count++; if ((d.dueDate || d.date) < t) x.overdue += d.outstandingMinor; byParty.set(d.partyId, x); }
@@ -94,8 +114,8 @@ async function finance(s) {
   const ms = months(), t = today(), { lines, journals, accounts } = await gl(s);
   const income = (l) => (l.account?.accountType === "INCOME" ? (l.creditMinor || 0) - (l.debitMinor || 0) : 0);
   const expense = (l) => (l.account?.accountType === "EXPENSE" ? (l.debitMinor || 0) - (l.creditMinor || 0) : 0);
-  const rev = byMonth(lines, "date", income, ms), exp = byMonth(lines, "date", expense, ms);
-  const year = t.slice(0, 4), ytd = lines.filter((l) => l.date.startsWith(year));
+  const trading = lines.filter((l) => !/^YEAR_CLOSE/.test(l.journal.sourceType || "")), rev = byMonth(trading, "date", income, ms), exp = byMonth(trading, "date", expense, ms);
+  const year = startOf(await companyOf(s), t), ytd = lines.filter((l) => l.date >= year && l.date <= t && !/^YEAR_CLOSE/.test(l.journal.sourceType || ""));
   const cashIds = new Set(accounts.filter((a) => a.isCashAccount).map((a) => a.id));
   for (const b of await s.all("bankAccounts")) if (b.glAccountId) cashIds.add(b.glAccountId);
   const cash = sum(lines.filter((l) => cashIds.has(l.accountId)), (l) => (l.debitMinor || 0) - (l.creditMinor || 0));
@@ -112,8 +132,8 @@ async function finance(s) {
   if (drafts) alerts.push({ tone: "info", text: `${drafts} draft journal(s) not posted`, href: "#journal" });
   const stale = periods.filter((p) => p.status === "OPEN" && p.endDate < addDays(t, -45));
   if (stale.length) alerts.push({ tone: "warning", text: `${stale.length} past period(s) still open`, href: "#periods" });
-  const clearing = accounts.find((a) => a.code === "3900");
-  if (clearing) { const bal = sum(lines.filter((l) => l.accountId === clearing.id), (l) => (l.debitMinor || 0) - (l.creditMinor || 0)); if (bal) alerts.push({ tone: "serious", text: "Opening balance clearing (3900) is not zero", href: "#gl-register?account=" + clearing.id }); }
+  const clearing = await amap.find(s, "3900");
+  if (clearing) { const bal = sum(lines.filter((l) => l.accountId === clearing.id), (l) => (l.debitMinor || 0) - (l.creditMinor || 0)); if (bal) alerts.push({ tone: "serious", text: "Opening balance clearing is not zero", href: "#gl-register?account=" + clearing.id }); }
   return {
     kpis: [
       { label: "Revenue this month", value: rev.at(-1), money: true, spark: rev, change: change(rev) },
@@ -163,17 +183,17 @@ async function banking(s) {
 }
 
 async function fixedAssets(s) {
-  const ms = months(), t = today(), year = t.slice(0, 4);
+  const ms = months(), t = today(), year = startOf(await companyOf(s), t);
   const [assets, cats, journals] = await Promise.all([s.all("assets"), s.all("assetCategories"), s.all("journals")]);
   const live = assets.filter((a) => ["ACTIVE", "FULLY_DEPRECIATED"].includes(a.status));
   const cost = sum(live, "costMinor"), acc = sum(live, "accumulatedMinor");
-  const dep = journals.filter((j) => j.sourceType === "DEPRECIATION");
-  const depSeries = byMonth(dep, "entryDate", "totalMinor", ms);
+  const dep = journals.filter((j) => /^DEPRECIATION/.test(j.sourceType));
+  const depSeries = byMonth(dep, "entryDate", (j) => (j.sourceType === "DEPRECIATION" ? 1 : -1) * j.totalMinor, ms), runs = (await s.all("faDepreciationRuns")).filter((r) => r.status !== "REVERSED");
   const C = new Map(cats.map((c) => [c.id, c]));
   const byCat = new Map();
   for (const a of live) { const c = C.get(a.categoryId); const x = byCat.get(a.categoryId) || { label: c ? `${c.code} · ${c.name}` : "Unclassified", value: 0, cost: 0, count: 0, table: "assetCategories", id: a.categoryId }; x.value += (a.costMinor || 0) - (a.accumulatedMinor || 0); x.cost += a.costMinor || 0; x.count++; byCat.set(a.categoryId, x); }
-  const additions = assets.filter((a) => a.status !== "DRAFT" && String(a.depreciationStartDate || a.date || "").startsWith(year));
-  const disposals = assets.filter((a) => ["DISPOSED", "RETIRED", "SOLD", "WRITTEN_OFF"].includes(a.status) && String(a.disposalDate || a.disposedDate || "").startsWith(year));
+  const additions = assets.filter((a) => a.status !== "DRAFT" && String(a.depreciationStartDate || a.date || "") >= year);
+  const disposals = assets.filter((a) => ["DISPOSED", "RETIRED", "SOLD", "WRITTEN_OFF"].includes(a.status) && String(a.disposalDate || a.disposedDate || "") >= year);
   const endsSoon = live.filter((a) => {
     const start = a.depreciationStartDate || a.date, life = Number(a.usefulLifeMonths || C.get(a.categoryId)?.usefulLifeMonths || 0);
     if (!start || !life || a.status === "FULLY_DEPRECIATED") return false;
@@ -181,7 +201,7 @@ async function fixedAssets(s) {
     const e = end.toISOString().slice(0, 10);
     return e >= t && e <= addDays(t, 365);
   });
-  const lastRun = dep.map((j) => j.entryDate).sort().at(-1) || "";
+  const lastRun = [...runs.map((r) => r.period), ...(runs.length ? [] : dep.map((j) => j.entryDate.slice(0, 7)))].sort().at(-1) || "";
   const alerts = [];
   const drafts = assets.filter((a) => a.status === "DRAFT").length;
   if (drafts) alerts.push({ tone: "info", text: `${drafts} asset(s) waiting to be placed in service`, href: "#assets" });
@@ -319,14 +339,14 @@ async function projectsHub(s) {
 }
 
 async function sales(s, side) {
-  const ar = side === "AR", ms = months(), t = today(), year = t.slice(0, 4);
-  const [docs, orders, items, parties] = await Promise.all([s.all("documents"), s.all("orders"), s.all("items"), s.all(ar ? "customers" : "suppliers")]);
+  const ar = side === "AR", ms = months(), t = today(), year = startOf(await companyOf(s), t);
+  const [docs, orders, items, parties, credits] = await Promise.all([s.all("documents"), s.all("orders"), s.all("items"), s.all(ar ? "customers" : "suppliers"), s.all("credits")]);
   const I = new Map(items.map((i) => [i.id, i])), P = new Map(parties.map((p) => [p.id, p]));
   const kind = ar ? "AR_INVOICE" : "AP_BILL";
-  const posted = docs.filter((d) => d.kind === kind && d.status !== "DRAFT" && d.status !== "VOID");
-  const series = byMonth(posted, "date", (d) => d.netMinor ?? d.totalMinor ?? 0, ms);
+  const posted = docs.filter((d) => d.kind === kind && d.journalId && d.status !== "REVERSED"), moved = movements(docs, credits, ar);
+  const series = byMonth(moved, "date", (d) => d.netMinor ?? d.totalMinor ?? 0, ms);
   const byItem = new Map(), byParty = new Map();
-  for (const d of posted.filter((x) => x.date.startsWith(year))) {
+  for (const d of moved.filter((x) => x.date >= year && x.date <= t)) {
     for (const l of d.lines || []) { const it = I.get(l.itemId); const x = byItem.get(l.itemId) || { label: it ? `${it.code} · ${it.name}` : "Other", value: 0, table: "items", id: l.itemId }; x.value += l.netMinor || 0; byItem.set(l.itemId, x); }
     const p = P.get(d.partyId); const y = byParty.get(d.partyId) || { label: p ? `${p.code} · ${p.name}` : `#${d.partyId}`, value: 0, table: ar ? "customers" : "suppliers", id: d.partyId }; y.value += d.netMinor ?? d.totalMinor ?? 0; byParty.set(d.partyId, y);
   }
@@ -344,7 +364,7 @@ async function sales(s, side) {
     const late = openOrders.filter((o) => o.expectedDate && o.expectedDate < t).length;
     if (late) alerts.push({ tone: "warning", text: `${late} purchase order(s) past the expected date`, href: "#purchase-orders" });
   }
-  const ytd = sum([...byParty.values()], "value"), lastYtd = sum(posted.filter((d) => d.date.startsWith(String(Number(year) - 1)) && d.date.slice(5) <= t.slice(5)), (d) => d.netMinor ?? d.totalMinor ?? 0);
+  const ytd = sum([...byParty.values()], "value"), lastYtd = sum(moved.filter((d) => d.date >= yearAgo(year) && d.date <= yearAgo(t)), (d) => d.netMinor ?? d.totalMinor ?? 0);
   const openValue = sum(openOrders, (o) => o.netMinor ?? o.totalMinor ?? 0);
   return {
     kpis: [
@@ -391,19 +411,22 @@ async function pos(s) {
 }
 
 async function tax(s) {
-  const ms = months();
-  const docs = (await s.all("documents")).filter((d) => d.status !== "DRAFT" && d.status !== "VOID");
-  const out = byMonth(docs.filter((d) => d.kind === "AR_INVOICE"), "date", "taxMinor", ms), inp = byMonth(docs.filter((d) => d.kind === "AP_BILL"), "date", "taxMinor", ms);
-  const accr = await s.all("ssclAccruals");
+  // read from the VAT schedules, so credit notes, reversals and bank or petty-cash VAT are in
+  const ms = months(), from = ms[0] + "-01", to = monthEnd(ms.at(-1));
+  const rows = (await erpDataset(s, "vatSummary", { from, to })) || [], at = (k) => ms.map((m) => rows.find((r) => r.month === m)?.[k] || 0);
+  const out = at("outputVatMinor"), inp = at("inputVatMinor");
+  const returns = (await s.all("vatReturns")).filter((r) => r.status === "FILED").sort((a, b) => b.to.localeCompare(a.to)), accr = await s.all("ssclAccruals");
+  const rec = ((await erpDataset(s, "vatReconciliation", { from: ms.at(-1) + "-01", to })) || []).filter((r) => r.line === "Difference");
   return {
     kpis: [
       { label: "Output tax this month", value: out.at(-1), money: true, spark: out },
       { label: "Input tax this month", value: inp.at(-1), money: true, spark: inp },
       { label: "Net payable this month", value: out.at(-1) - inp.at(-1), money: true, tone: "warning" },
+      { label: returns.length ? `Last return: ${returns[0].number}` : "VAT returns filed", value: returns.length ? returns[0].payableMinor : 0, money: !!returns.length, href: "#vat-returns" },
       { label: "SSCL accruals posted", value: accr.length, href: "#ssclAccruals" },
     ],
     trend: { title: "Output vs input tax", months: ms, series: [{ name: "Output", values: out }, { name: "Input", values: inp }] },
-    alerts: [],
+    alerts: rec.map((r) => ({ tone: "serious", text: `${r.side}: schedule and ledger differ this month`, href: "#erp-reports?d=vatReconciliation" })),
   };
 }
 
